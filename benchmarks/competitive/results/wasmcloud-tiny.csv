@@ -1,0 +1,8 @@
+stage,measurement_type,registered_agents,configured_concurrency,achieved_peak_concurrency,module_diversity,registration_ms,process_rss_steady_bytes,process_rss_peak_bytes,cgroup_memory_steady_bytes,cgroup_memory_peak_bytes,node_memory_used_peak_bytes,cpu_seconds,p50_ms,p95_ms,p99_ms,throughput_rps,samples,errors,reason
+wasmcloud_agents=1_conc=10,measured,1,10,10,shared_component_wash_dev,0.0,70221141,70246400,12923244544,12924264448,7974244352,0.94,50.966,61.851,62.813,171.55,30,0,
+wasmcloud_agents=10_conc=10,measured,10,10,10,shared_component_wash_dev,0.0,70246400,70246400,12923506005,12923981824,7974473728,0.96,55.158,72.598,72.915,163.37,30,0,
+wasmcloud_agents=100_conc=10,measured,100,10,10,shared_component_wash_dev,0.0,70247082,70250496,12923685546,12924194816,7974731776,0.99,50.258,63.91,66.304,169.3,30,0,
+wasmcloud_agents=1000_conc=1,measured,1000,1,1,shared_component_wash_dev,0.0,70246400,70246400,12923191482,12923695104,7974731776,1.04,32.817,34.441,35.173,30.45,30,0,
+wasmcloud_agents=1000_conc=10,measured,1000,10,10,shared_component_wash_dev,0.0,70246400,70246400,12923455078,12924211200,7975190528,1.06,48.061,57.899,60.251,186.96,30,0,
+wasmcloud_agents=1000_conc=50,measured,1000,50,16,shared_component_wash_dev,0.0,70248857,70250496,12924328345,12925460480,7976108032,1.09,115.1,123.753,124.772,194.21,30,0,
+wasmcloud_agents=1000_conc=100,measured,1000,100,21,shared_component_wash_dev,0.0,70252953,70262784,12924967321,12925845504,7976366080,1.12,121.93,135.189,137.635,193.95,30,0,

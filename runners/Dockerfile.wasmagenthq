@@ -1,0 +1,162 @@
+# Custom GitHub Actions Runner for lukeorellana/WasmAgentHQ
+# Includes Rust 1.89.0 (+ wasm32-wasip1, rustfmt, clippy), local PostgreSQL 17
+# (no Docker daemon needed on Azure Container Apps), Node.js 22, Helm 4.3.0,
+# Spin 4.1.0, kubectl 1.37.1, Azure CLI + Bicep, and Python 3.
+#
+# hadolint global ignore=DL3007,DL3008,DL3015,DL4006,SC1091,SC2086
+FROM ghcr.io/actions/actions-runner:latest
+
+ARG RUST_VERSION=1.89.0
+ARG HELM_VERSION=v4.3.0
+ARG SPIN_VERSION=v4.1.0
+ARG SPIN_SHA256=aeeb892f94cf861f5302546faa0bdaa82cc4be30539621299746a6dc011f3b5a
+ARG KUBECTL_VERSION=v1.37.1
+
+# hadolint ignore=DL3066
+USER root
+
+# Core build and CI dependencies
+RUN apt-get update && apt-get install -y \
+    apt-transport-https \
+    build-essential \
+    ca-certificates \
+    curl \
+    git \
+    gnupg \
+    jq \
+    libssl-dev \
+    lsb-release \
+    pkg-config \
+    python3 \
+    python3-pip \
+    python3-venv \
+    ripgrep \
+    shellcheck \
+    unzip \
+    zip \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# PostgreSQL 17 server and client from PGDG so CI can run local Postgres without Docker
+RUN install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+      -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && test -s /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "${VERSION_CODENAME}")-pgdg main" \
+      > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y postgresql-17 postgresql-client-17 \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && /usr/lib/postgresql/17/bin/postgres --version \
+    && pg_isready --version \
+    && pg_restore --version
+
+ENV PATH="/usr/lib/postgresql/17/bin:${PATH}"
+
+# Node.js 22.x
+RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh \
+    && test -s /tmp/nodesource_setup.sh \
+    && bash /tmp/nodesource_setup.sh \
+    && rm -f /tmp/nodesource_setup.sh \
+    && apt-get install -y nodejs \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && node --version \
+    && npm --version
+
+# GitHub CLI
+RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && test -s /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update \
+    && apt-get install -y gh \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && gh --version
+
+# Azure CLI + Bicep
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      https://packages.microsoft.com/keys/microsoft.asc \
+      -o /tmp/microsoft.asc \
+    && test -s /tmp/microsoft.asc \
+    && gpg --dearmor -o /etc/apt/keyrings/microsoft-prod.gpg /tmp/microsoft.asc \
+    && rm -f /tmp/microsoft.asc \
+    && chmod go+r /etc/apt/keyrings/microsoft-prod.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/repos/azure-cli/ $(. /etc/os-release && echo "${VERSION_CODENAME}") main" \
+      > /etc/apt/sources.list.d/azure-cli.list \
+    && apt-get update \
+    && apt-get install -y azure-cli \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && az version
+
+# Helm
+RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" \
+      -o /tmp/helm.tar.gz \
+    && test -s /tmp/helm.tar.gz \
+    && tar -xzf /tmp/helm.tar.gz -C /tmp \
+    && install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm \
+    && rm -rf /tmp/helm.tar.gz /tmp/linux-amd64 \
+    && helm version
+
+# kubectl
+RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+      -o /usr/local/bin/kubectl \
+    && test -s /usr/local/bin/kubectl \
+    && chmod 0755 /usr/local/bin/kubectl \
+    && kubectl version --client
+
+# Spin CLI (checksum pinned to match CI)
+RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      "https://github.com/spinframework/spin/releases/download/${SPIN_VERSION}/spin-${SPIN_VERSION}-linux-amd64.tar.gz" \
+      -o /tmp/spin.tar.gz \
+    && test -s /tmp/spin.tar.gz \
+    && echo "${SPIN_SHA256}  /tmp/spin.tar.gz" | sha256sum --check \
+    && tar -xzf /tmp/spin.tar.gz -C /usr/local/bin spin \
+    && chmod 0755 /usr/local/bin/spin \
+    && rm -f /tmp/spin.tar.gz \
+    && spin --version
+
+# Rust toolchain owned by runner user so dtolnay/rust-toolchain or cargo works cleanly
+ENV RUSTUP_HOME=/home/runner/.rustup
+ENV CARGO_HOME=/home/runner/.cargo
+ENV PATH="${CARGO_HOME}/bin:${PATH}"
+
+RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+      https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && test -s /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --profile minimal \
+      --default-toolchain "${RUST_VERSION}" \
+      --component rustfmt,clippy \
+      --target wasm32-wasip1 \
+    && rm -f /tmp/rustup-init.sh \
+    && chown -R runner:runner "${RUSTUP_HOME}" "${CARGO_HOME}" \
+    && rustc --version \
+    && cargo --version
+
+WORKDIR /home/runner
+COPY entrypoint.sh ./entrypoint.sh
+COPY scripts/smoke-test.sh ./smoke-test.sh
+COPY scripts/check-runtime.py ./check-runtime.py
+COPY scripts/local-postgres.sh /usr/local/bin/local-postgres.sh
+RUN chmod 0755 ./entrypoint.sh ./smoke-test.sh /usr/local/bin/local-postgres.sh
+
+# hadolint ignore=DL3066
+USER runner
+
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="1"
+RUN az bicep install && az bicep version
+
+RUN ./smoke-test.sh
+
+ENTRYPOINT ["./entrypoint.sh"]

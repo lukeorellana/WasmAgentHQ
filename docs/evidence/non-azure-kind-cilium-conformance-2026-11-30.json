@@ -1,0 +1,25 @@
+{
+  "agent_image_digest": "localhost:5001/wasmagenthq/agent@sha256:f81dd027fe8d0a9b68f33a179ea53b0631573e90be4fab94a060ccb9cc8706ef",
+  "checks": {
+    "conformance_pass": true,
+    "direct_egress_denied": true,
+    "no_provider_credential_in_agent": true,
+    "postgres_restart_durability": true,
+    "spin_pod_replacement_durable_state": true
+  },
+  "cluster_distribution": "kind",
+  "cni": {
+    "name": "cilium",
+    "version": "1.16.6"
+  },
+  "conformance_passed": true,
+  "controller_image_digest": "localhost:5001/wasmagenthq/controller@sha256:ff73ffd8816ccc46b54599a891318ea42a0ab9886e0031a948fa996121ea3a86",
+  "kubernetes_version": "v1.30.4",
+  "not_verified_by_conformance_sh": [
+    "unauthorized_capability_denied",
+    "expired_lease_fenced"
+  ],
+  "spinkube_runtime_class": "wasmtime-spin-v2",
+  "storage_class": "standard",
+  "timestamp_utc": "2026-11-30T04:06:06.833700+00:00"
+}

@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="title desc">
+  <title id="title">WasmAgentHQ — Lightweight, durable AI agent infrastructure for Kubernetes</title>
+  <desc id="desc">Dark-themed banner displaying the WasmAgentHQ wordmark, a WebAssembly hexagonal shield emblem, and three highlight badges for Durable Tasks, Sandboxed Wasm, and Small-Node K8s.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="55%" stop-color="#111C33" />
+      <stop offset="100%" stop-color="#1E1B4B" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#818CF8" />
+      <stop offset="100%" stop-color="#C084FC" />
+    </linearGradient>
+    <linearGradient id="hexFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.35" />
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#94A3B8" stroke-opacity="0.06" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="320" rx="20" fill="url(#bg)" />
+  <rect width="1200" height="320" rx="20" fill="url(#grid)" />
+
+  <!-- Subtle glowing orbs -->
+  <circle cx="170" cy="160" r="130" fill="#38BDF8" opacity="0.08" />
+  <circle cx="1060" cy="70" r="140" fill="#818CF8" opacity="0.10" />
+
+  <!-- Top accent bar -->
+  <rect x="0" y="0" width="1200" height="5" rx="2" fill="url(#accent)" />
+
+  <!-- Hexagonal Wasm + K8s Shield Emblem -->
+  <g transform="translate(92, 68)">
+    <polygon points="88,4 166,48 166,136 88,180 10,136 10,48" fill="url(#hexFill)" stroke="url(#accent)" stroke-width="3" />
+    <polygon points="88,24 148,58 148,126 88,160 28,126 28,58" fill="#0F172A" fill-opacity="0.72" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.5" />
+    <!-- Inner Wasm glyph -->
+    <text x="88" y="106" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="44" font-weight="800" fill="#F8FAFC" letter-spacing="-1">WA</text>
+    <!-- Node dots -->
+    <circle cx="88" cy="4" r="4.5" fill="#38BDF8" />
+    <circle cx="166" cy="48" r="4.5" fill="#818CF8" />
+    <circle cx="166" cy="136" r="4.5" fill="#C084FC" />
+    <circle cx="88" cy="180" r="4.5" fill="#818CF8" />
+    <circle cx="10" cy="136" r="4.5" fill="#38BDF8" />
+    <circle cx="10" cy="48" r="4.5" fill="#38BDF8" />
+  </g>
+
+  <!-- Wordmark & Tagline -->
+  <g transform="translate(304, 108)">
+    <rect x="0" y="-36" width="218" height="26" rx="13" fill="#38BDF8" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.4" stroke-width="1" />
+    <text x="109" y="-19" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#7DD3FC" letter-spacing="1.2">v0.1.0 DEVELOPER PREVIEW</text>
+
+    <text x="0" y="42" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="68" font-weight="800" fill="#F8FAFC" letter-spacing="-1.5">Wasm<tspan fill="url(#accent)">Agent</tspan>HQ</text>
+    <text x="2" y="84" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="400" fill="#CBD5E1">Lightweight, durable AI agent infrastructure for Kubernetes</text>
+
+    <!-- 3 Feature Pills -->
+    <g transform="translate(0, 112)">
+      <rect x="0" y="0" width="184" height="34" rx="8" fill="#1E293B" stroke="#334155" stroke-width="1" />
+      <circle cx="18" cy="17" r="4.5" fill="#38BDF8" />
+      <text x="32" y="22" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#E2E8F0">Sandboxed Wasm</text>
+
+      <rect x="200" y="0" width="210" height="34" rx="8" fill="#1E293B" stroke="#334155" stroke-width="1" />
+      <circle cx="218" cy="17" r="4.5" fill="#818CF8" />
+      <text x="232" y="22" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#E2E8F0">PostgreSQL Journal</text>
+
+      <rect x="426" y="0" width="216" height="34" rx="8" fill="#1E293B" stroke="#334155" stroke-width="1" />
+      <circle cx="444" cy="17" r="4.5" fill="#C084FC" />
+      <text x="458" y="22" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#E2E8F0">Apache-2.0 Open Source</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,17 @@
+[package]
+name = "wasmagenthq-researcher-starter"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+spin-sdk = "=5.2.0"
+wasmagenthq-protocol = { path = "../../crates/protocol" }

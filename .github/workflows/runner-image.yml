@@ -1,0 +1,109 @@
+name: Runner Image
+
+on:
+  pull_request:
+    paths:
+      - runners/**
+      - .github/workflows/runner-image.yml
+  push:
+    branches:
+      - main
+    paths:
+      - runners/**
+      - .github/workflows/runner-image.yml
+  workflow_dispatch:
+    inputs:
+      existing_image:
+        description: Existing immutable image tag (sha-...) for rollback
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate runner image
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: ShellCheck runner scripts
+        run: shellcheck runners/*.sh runners/scripts/*.sh
+
+      - name: Lint Dockerfile
+        run: docker run --rm -i hadolint/hadolint:v2.14.0 < runners/Dockerfile.wasmagenthq
+
+      - name: Build runner image (no push)
+        run: >-
+          docker build
+          --file runners/Dockerfile.wasmagenthq
+          --tag "wasmagenthq-runner:pr-${GITHUB_SHA}"
+          runners
+
+      - name: Smoke test runner image
+        run: >-
+          docker run --rm --entrypoint /home/runner/smoke-test.sh
+          "wasmagenthq-runner:pr-${GITHUB_SHA}"
+
+  publish:
+    name: Publish and deploy runner image
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: poc
+    concurrency:
+      group: wasmagenthq-runner-image-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve target image reference
+        id: target
+        env:
+          EXISTING_IMAGE: ${{ inputs.existing_image }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source runners/config.env
+          LOGIN_SERVER="$(az acr show --name "${ACR_NAME}" --resource-group "${RESOURCE_GROUP}" --query loginServer -o tsv)"
+          if [ -n "${EXISTING_IMAGE}" ]; then
+            if ! [[ "${EXISTING_IMAGE}" =~ ^sha-[0-9a-f]{7,40}$ ]]; then
+              echo "ERROR: existing_image must match ^sha-[0-9a-f]{7,40}$" >&2
+              exit 1
+            fi
+            IMAGE_TAG="${EXISTING_IMAGE}"
+            MODE="rollback"
+          else
+            IMAGE_TAG="sha-${GITHUB_SHA}"
+            MODE="build"
+          fi
+          echo "mode=${MODE}" >> "${GITHUB_OUTPUT}"
+          echo "image_tag=${IMAGE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "image_ref=${LOGIN_SERVER}/${IMAGE_NAME}:${IMAGE_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build and push immutable image in ACR
+        if: steps.target.outputs.mode == 'build'
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source runners/config.env
+          az acr build \
+            --registry "${ACR_NAME}" \
+            --resource-group "${RESOURCE_GROUP}" \
+            --image "${IMAGE_NAME}:${{ steps.target.outputs.image_tag }}" \
+            --file runners/Dockerfile.wasmagenthq \
+            runners
+
+      - name: Deploy and verify Container Apps Job
+        run: bash runners/scripts/deploy-runner-job.sh "${{ steps.target.outputs.image_ref }}"

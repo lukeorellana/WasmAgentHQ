@@ -1,0 +1,9 @@
+stage,measurement_type,registered_agents,configured_concurrency,achieved_peak_concurrency,module_diversity,registration_ms,process_rss_steady_bytes,process_rss_peak_bytes,cgroup_memory_steady_bytes,cgroup_memory_peak_bytes,node_memory_used_peak_bytes,cpu_seconds,p50_ms,p95_ms,p99_ms,throughput_rps,samples,errors,reason
+shared_agents=1_conc=10,measured,1,10,10,identical_shared,351.207,26035814,27209728,13278860083,13280645120,8018493440,0.41,49.544,55.946,57.1,188.48,30,0,
+shared_agents=10_conc=10,measured,10,10,10,identical_shared,9.05,28717875,29081600,13281886208,13282676736,8018493440,0.46,51.424,60.868,61.999,180.6,30,0,
+shared_agents=100_conc=10,measured,100,10,10,identical_shared,65.061,29079961,29417472,13282041856,13282578432,8010493952,0.56,52.012,58.282,59.236,177.36,30,0,
+shared_agents=1000_conc=1,measured,1000,1,1,identical_shared,658.762,29454336,29495296,13282068293,13282353152,8010235904,1.03,33.062,35.447,37.29,29.94,30,0,
+shared_agents=1000_conc=10,measured,1000,10,10,identical_shared,658.762,29617356,29990912,13282642329,13283397632,8002465792,1.08,47.039,53.145,54.352,187.09,30,0,
+shared_agents=1000_conc=50,measured,1000,50,21,identical_shared,658.762,31084544,33677312,13285320294,13288894464,7996555264,1.14,128.552,133.262,133.584,197.76,30,0,
+shared_agents=1000_conc=100,measured,1000,100,19,identical_shared,658.762,31924224,33153024,13286848921,13289152512,7989616640,1.19,112.098,122.32,123.124,214.04,30,0,
+distinct_components=5_conc=10,measured,5,10,10,genuinely_distinct_code,605.439,55313749,55316480,13309487786,13309976576,7989145600,1.81,4.522,9.122,10.423,1460.41,30,0,

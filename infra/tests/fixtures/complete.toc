@@ -1,0 +1,49 @@
+; PostgreSQL database dump
+;
+; Archive created at 2026-11-30 21:08:57 UTC
+;     dbname: wasm_polish_fixture_2406180
+;     TOC Entries: 37
+;     Compression: gzip
+;     Dump Version: 1.16-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 17.11 (Debian 17.11-0+deb13u1)
+;     Dumped by pg_dump version: 17.11 (Debian 17.11-0+deb13u1)
+;
+;
+; Selected TOC Entries:
+;
+227; 1259 1511666 TABLE public archive_bridge_submissions wasmagenthq_ci
+219; 1259 1511610 TABLE public attempts wasmagenthq_ci
+221; 1259 1511624 TABLE public checkpoints wasmagenthq_ci
+220; 1259 1511617 TABLE public leases wasmagenthq_ci
+222; 1259 1511631 TABLE public operations wasmagenthq_ci
+223; 1259 1511638 TABLE public parent_child_links wasmagenthq_ci
+217; 1259 1511596 TABLE public policy_snapshots wasmagenthq_ci
+224; 1259 1511645 TABLE public results wasmagenthq_ci
+226; 1259 1511659 TABLE public runtime_admissions wasmagenthq_ci
+225; 1259 1511652 TABLE public runtime_lifecycle wasmagenthq_ci
+218; 1259 1511603 TABLE public tasks wasmagenthq_ci
+3488; 0 1511666 TABLE DATA public archive_bridge_submissions wasmagenthq_ci
+3480; 0 1511610 TABLE DATA public attempts wasmagenthq_ci
+3482; 0 1511624 TABLE DATA public checkpoints wasmagenthq_ci
+3481; 0 1511617 TABLE DATA public leases wasmagenthq_ci
+3483; 0 1511631 TABLE DATA public operations wasmagenthq_ci
+3484; 0 1511638 TABLE DATA public parent_child_links wasmagenthq_ci
+3478; 0 1511596 TABLE DATA public policy_snapshots wasmagenthq_ci
+3485; 0 1511645 TABLE DATA public results wasmagenthq_ci
+3487; 0 1511659 TABLE DATA public runtime_admissions wasmagenthq_ci
+3486; 0 1511652 TABLE DATA public runtime_lifecycle wasmagenthq_ci
+3479; 0 1511603 TABLE DATA public tasks wasmagenthq_ci
+3332; 2606 1511672 CONSTRAINT public archive_bridge_submissions archive_bridge_submissions_pkey wasmagenthq_ci
+3316; 2606 1511616 CONSTRAINT public attempts attempts_pkey wasmagenthq_ci
+3320; 2606 1511630 CONSTRAINT public checkpoints checkpoints_pkey wasmagenthq_ci
+3318; 2606 1511623 CONSTRAINT public leases leases_pkey wasmagenthq_ci
+3322; 2606 1511637 CONSTRAINT public operations operations_pkey wasmagenthq_ci
+3324; 2606 1511644 CONSTRAINT public parent_child_links parent_child_links_pkey wasmagenthq_ci
+3312; 2606 1511602 CONSTRAINT public policy_snapshots policy_snapshots_pkey wasmagenthq_ci
+3326; 2606 1511651 CONSTRAINT public results results_pkey wasmagenthq_ci
+3330; 2606 1511665 CONSTRAINT public runtime_admissions runtime_admissions_pkey wasmagenthq_ci
+3328; 2606 1511658 CONSTRAINT public runtime_lifecycle runtime_lifecycle_pkey wasmagenthq_ci
+3314; 2606 1511609 CONSTRAINT public tasks tasks_pkey wasmagenthq_ci

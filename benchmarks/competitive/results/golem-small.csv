@@ -1,0 +1,7 @@
+stage,measurement_type,registered_agents,configured_concurrency,achieved_peak_concurrency,module_diversity,registration_ms,process_rss_steady_bytes,process_rss_peak_bytes,cgroup_memory_steady_bytes,cgroup_memory_peak_bytes,node_memory_used_peak_bytes,cpu_seconds,p50_ms,p95_ms,p99_ms,throughput_rps,samples,errors,reason
+golem_agents=1_conc=10,measured,1,10,9,golem_single_node_wasm_vm,657.762,248223061,248356864,12879179093,12896759808,8597622784,9.72,76.478,98.93,102.61,108.95,20,0,
+golem_agents=10_conc=10,measured,10,10,9,golem_single_node_wasm_vm,0.0,248387584,248418304,12885241173,12919132160,8603500544,9.72,83.127,95.451,96.221,108.58,20,0,
+golem_agents=100_conc=10,measured,100,10,10,golem_single_node_wasm_vm,0.0,248418304,248418304,12883008853,12920205312,8591675392,9.73,90.396,103.9,105.527,100.96,20,0,
+golem_agents=1000_conc=1,measured,1000,1,1,golem_single_node_wasm_vm,0.0,248786944,249749504,12878078510,12883218432,8553398272,9.75,49.364,51.121,51.776,20.35,20,0,
+golem_agents=1000_conc=10,measured,1000,10,10,golem_single_node_wasm_vm,0.0,249749504,249749504,12882199893,12915273728,8536481792,9.75,85.746,98.622,102.556,105.06,20,0,
+golem_agents=1000_conc=50,measured,1000,50,13,golem_single_node_wasm_vm,0.0,249749504,249749504,12889617066,12957179904,8530563072,9.76,136.133,157.769,164.099,104.82,20,0,

@@ -1,0 +1,147 @@
+{
+  "schema_version": "k8s-small-node-v2",
+  "timestamp_utc": "2026-12-06T23:35:02.282908+00:00",
+  "budget": "small-2g",
+  "preregistered_thresholds": {
+    "required_concurrencies": [
+      10
+    ],
+    "max_error_rate": 0.05,
+    "max_p95_ms_c10": 500.0,
+    "max_oom_kills": 0
+  },
+  "kube_context": "kind-wasmagenthq-bench-smallnode",
+  "node_budget": {
+    "node_container": "wasmagenthq-bench-smallnode-control-plane",
+    "requested_node_memory_bytes": 2147483648,
+    "docker_memory_limit_bytes": 2147483648,
+    "node_limit_enforced": true
+  },
+  "node_allocatable": {
+    "node_name": "wasmagenthq-bench-smallnode-control-plane",
+    "capacity": {
+      "cpu": "2",
+      "ephemeral-storage": "75076664Ki",
+      "hugepages-1Gi": "0",
+      "hugepages-2Mi": "0",
+      "memory": "8122092Ki",
+      "pods": "110"
+    },
+    "allocatable": {
+      "cpu": "2",
+      "ephemeral-storage": "75076664Ki",
+      "hugepages-1Gi": "0",
+      "hugepages-2Mi": "0",
+      "memory": "8122092Ki",
+      "pods": "110"
+    }
+  },
+  "pods": {
+    "wasm-worker": {
+      "pod": "wasm-worker-6897676685-lz5kq",
+      "container": "wasm-worker",
+      "cgroup_memory_max_bytes": 268435456,
+      "cgroup_memory_current_bytes": 27107328,
+      "process_rss_bytes": 25350144,
+      "enforced": true
+    },
+    "control-plane": {
+      "pod": "wasmagenthq-wasmagenthq-controller-56d6c5bf74-mw7sm",
+      "container": "controller",
+      "cgroup_memory_max_bytes": 134217728,
+      "cgroup_memory_current_bytes": 11296768,
+      "process_rss_bytes": 14381056,
+      "enforced": true
+    },
+    "postgresql": {
+      "pod": "wasmagenthq-wasmagenthq-postgresql-0",
+      "container": "postgresql",
+      "cgroup_memory_max_bytes": 536870912,
+      "cgroup_memory_current_bytes": 58048512,
+      "process_rss_bytes": 30150656,
+      "enforced": true
+    }
+  },
+  "memory_summary": {
+    "worker_rss_bytes": 25350144,
+    "complete_stack_cgroup_bytes": 96452608,
+    "peak_worker_rss_bytes": 27762688,
+    "peak_app_stack_cgroup_bytes": 102072320,
+    "peak_node_cgroup_bytes": 2147483648,
+    "cluster_and_cilium_overhead_bytes": 2065248256
+  },
+  "continuous_telemetry": {
+    "sample_count": 109,
+    "idle_worker_rss_bytes": 25350144,
+    "peak_worker_rss_bytes": 27762688,
+    "steady_worker_rss_bytes": 26046464,
+    "worker_rss_growth_bytes": 696320,
+    "idle_app_stack_cgroup_bytes": 99188736,
+    "peak_app_stack_cgroup_bytes": 102072320,
+    "steady_app_stack_cgroup_bytes": 82128896,
+    "idle_node_cgroup_bytes": 2141437952,
+    "peak_node_cgroup_bytes": 2147483648,
+    "steady_node_cgroup_bytes": 2147377152,
+    "cluster_and_cilium_overhead_bytes": 2065248256
+  },
+  "oom_kill_events": 0,
+  "sustained_worker_http_load": {
+    "c10": {
+      "duration_seconds": 360.03,
+      "concurrency": 10,
+      "completed_ok": 69890,
+      "errors": 0,
+      "error_rate": 0.0,
+      "backpressure_429_503": 0,
+      "status_counts": {
+        "200": 69890
+      },
+      "throughput_rps": 194.13,
+      "p50_ms": 39.513,
+      "p95_ms": 65.327,
+      "p99_ms": 86.321
+    },
+    "c50": {
+      "duration_seconds": 315.07,
+      "concurrency": 50,
+      "completed_ok": 51850,
+      "errors": 0,
+      "error_rate": 0.0,
+      "backpressure_429_503": 0,
+      "status_counts": {
+        "200": 51850
+      },
+      "throughput_rps": 164.57,
+      "p50_ms": 202.325,
+      "p95_ms": 413.047,
+      "p99_ms": 988.626
+    },
+    "c100": {
+      "duration_seconds": 225.09,
+      "concurrency": 100,
+      "completed_ok": 21600,
+      "errors": 0,
+      "error_rate": 0.0,
+      "backpressure_429_503": 0,
+      "status_counts": {
+        "200": 21600
+      },
+      "throughput_rps": 95.96,
+      "p50_ms": 546.193,
+      "p95_ms": 2665.58,
+      "p99_ms": 6386.041
+    }
+  },
+  "durable_kill_recovery": {
+    "recovered": true,
+    "task_id": "3258b723-7dd3-47e0-b658-4eedc00ac7b0",
+    "rollout_ms": 4394.59,
+    "total_durable_recovery_ms": 21600.44,
+    "registration_reconciled": true,
+    "checkpoint_preserved": true,
+    "resume_http_status": 200,
+    "complete_http_status": 200,
+    "stale_duplicate_commit_http_status": 409,
+    "zero_duplicate_committed_effects": true
+  }
+}

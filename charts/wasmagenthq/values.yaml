@@ -1,0 +1,106 @@
+nameOverride: ""
+fullnameOverride: ""
+priorityClassName: ""
+
+imagePullSecrets:
+  - name: acr-pull
+
+controller:
+  replicas: 1
+  strategy: {}
+  image:
+    repository: example.invalid/wasmagenthq-controller
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    pullPolicy: IfNotPresent
+  port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+postgresql:
+  nameOverride: ""
+  existingClaim: ""
+  initdbArgs: ""
+  image: postgres:17.6-bookworm@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
+  database: wasmagenthq
+  username: wasmagenthq
+  storageClassName: managed-csi
+  storage: 8Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+secrets:
+  create: false
+  existingSecret: wasmagenthq-secrets
+  postgresPassword: ""
+  databaseUrl: ""
+  taskTokenSecret: ""
+  webSearchApiKey: ""
+  generalModelApiKey: ""
+  appApiCallersJson: ""
+  appApiOidcConfigJson: ""
+
+appApi:
+  enabled: false
+  port: 8090
+  bindAddr: "0.0.0.0:8090"
+  secretKey: app-api-callers-json
+  # Set a key to enable static JWKS-based OIDC authentication.
+  oidcConfigSecretKey: ""
+  allowedNamespace: ""
+  allowedPodLabels: {}
+
+networkPolicy:
+  enabled: true
+  # Required when network policies are enabled. deploy-poc.sh resolves the
+  # authenticated AKS kubeconfig endpoint to exact IPv4 /32 CIDRs.
+  kubernetesApiCidrs: []
+  kubernetesApiPorts: [443]
+
+metrics:
+  enabled: false
+  bindAddr: "0.0.0.0:9090"
+  port: 9090
+  allowedNamespace: ""
+  allowedPodLabels: {}
+
+generalModelProvider:
+  enabled: false
+  authMode: azure_workload_identity
+  workloadIdentity:
+    clientId: ""
+    tenantId: ""
+    azureActiveDirectoryCidrs: []
+  secretKey: general-model-api-key
+  killSwitch: false
+  hourlyTokenLimit: 0
+  endpoint: ""
+  reasoningDeployment: ""
+  fastDeployment: ""
+  cidrs: []
+
+webSearchProvider:
+  enabled: false
+  killSwitch: false
+  hourlyCallLimit: 0
+  endpoint: ""
+  secretKey: web-search-api-key
+  cidrs: []
+
+# Enable only after verifying the API server's actual source addresses.
+retirement:
+  enabled: false
+  apiServerIngressCidrs: []
+  # Enable only after proving that AKS sends webhook traffic through these
+  # kube-system proxy Pods. Cilium CIDR peers do not match their Pod identity.
+  aksKonnectivityIngress: false
+  namespacedWebhookName: false

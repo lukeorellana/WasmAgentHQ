@@ -1,0 +1,70 @@
+{
+  "scope": "isolated_kind_cluster",
+  "host": {
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 2,
+    "ram_bytes": 8317022208,
+    "kernel": "7.0.0-1020-azure",
+    "architecture": "x86_64",
+    "system": "Linux"
+  },
+  "cluster_info": {
+    "kind": "kind v0.24.0 go1.22.6 linux/amd64",
+    "kubernetes": "v1.30.4",
+    "cilium": "cilium-1.16.6",
+    "spinkube": "spin-operator-0.6.1"
+  },
+  "samples": 10,
+  "git_sha": "b9371a04a7b4821837160ddb6d6c1f10d65bea30",
+  "postgresql_restart_recovery_ms": 2434.7947010001008,
+  "measurement_notes": {
+    "rss_bytes": "cgroup v2 memory.current, including charged cache",
+    "spinkube": "spin operator and runtime class manager containers",
+    "artifact_bytes": "registry manifest and compressed config and layer sizes",
+    "cold_start": "scale request through first successful pod HTTP response, including reconciliation",
+    "throughput": "10 seconds of coordinator invocations after warmup, with four workers and no gateway calls",
+    "density": "up to 10 replicas; sustained unschedulable pods indicate the node limit"
+  },
+  "fixed_system_overhead": {
+    "control_plane": {
+      "rss_bytes": 1957888,
+      "cpu_cores": 0.0016551438838114357
+    },
+    "postgresql": {
+      "rss_bytes": 79532032,
+      "cpu_cores": 0.04468164420677426
+    },
+    "spinkube": {
+      "rss_bytes": 28344320,
+      "cpu_cores": 0.002614991250598287
+    }
+  },
+  "per_agent_marginal": {
+    "wasm_spin": {
+      "cold_start_ms": {
+        "p50": 2369.653528000015,
+        "p95": 2839.0202787500075,
+        "p99": 2906.454969350033
+      },
+      "idle_rss_bytes": 5615616,
+      "active_rss_bytes": 11542528,
+      "artifact_bytes": 469158,
+      "max_density_agents": 10,
+      "sustained_throughput_rps": 597.947187809,
+      "restart_recovery_ms": 1386.683027999993
+    },
+    "rust_container": {
+      "cold_start_ms": {
+        "p50": 1982.0449955000186,
+        "p95": 2735.5451430001385,
+        "p99": 2988.9962742001103
+      },
+      "idle_rss_bytes": 569344,
+      "active_rss_bytes": 1249280,
+      "artifact_bytes": 34045676,
+      "max_density_agents": 10,
+      "sustained_throughput_rps": 6249.826301596,
+      "restart_recovery_ms": 2332.3669569999765
+    }
+  }
+}

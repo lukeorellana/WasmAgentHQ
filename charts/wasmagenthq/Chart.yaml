@@ -1,0 +1,9 @@
+apiVersion: v2
+name: wasmagenthq
+description: Kubernetes control plane and private Spin agent for the WasmAgentHQ POC
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+annotations:
+  artifacthub.io/license: Apache-2.0

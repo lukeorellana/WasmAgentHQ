@@ -1,0 +1,250 @@
+name: Validate infrastructure
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "charts/**"
+      - "scripts/**"
+      - ".github/workflows/**"
+      - "config/crd/**"
+      - "agent/**"
+      - "crates/**"
+      - "benchmarks/**"
+      - "migrations/**"
+      - "packages/client/**"
+      - "examples/**"
+      - "**/*.md"
+      - "LICENSE"
+      - "NOTICE"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - "charts/**"
+      - "scripts/**"
+      - ".github/workflows/**"
+      - "config/crd/**"
+      - "agent/**"
+      - "crates/**"
+      - "benchmarks/**"
+      - "migrations/**"
+      - "packages/client/**"
+      - "examples/**"
+      - "**/*.md"
+      - "LICENSE"
+      - "NOTICE"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: self-hosted
+    timeout-minutes: 60
+    env:
+      POSTGRES_DB: wasmagenthq_ci
+      POSTGRES_USER: wasmagenthq_ci
+      PIP_BREAK_SYSTEM_PACKAGES: "1"
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+      CARGO_TARGET_DIR: /tmp/wasmagenthq-cargo-target
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Start local PostgreSQL 17
+        run: /usr/local/bin/local-postgres.sh start
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v4.3.0
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master snapshot
+        with:
+          toolchain: 1.89.0
+          components: rustfmt, clippy
+          targets: wasm32-wasip1, wasm32-wasip2
+      - name: Install Azure CLI Bicep compiler
+        run: az bicep install
+      - name: Install pinned infrastructure test dependencies
+        run: python3 -m pip install --disable-pip-version-check --requirement infra/requirements.txt
+      - name: Check public export hygiene
+        run: |
+          python3 -B scripts/public-export-hygiene.py audit-licenses --cargo-metadata
+          python3 -B scripts/public-export-hygiene.py check-links
+          python3 -B scripts/test-public-export-faults.py
+      - name: Build and test TypeScript SDK
+        run: |
+          npm --prefix packages/client ci
+          npm --prefix packages/client run build
+          npm --prefix packages/client run typecheck
+          npm --prefix packages/client test
+      - name: Prove TypeScript SDK protections
+        run: python3 -B scripts/test-ts-sdk-faults.py
+      - name: Build and test starter examples
+        run: |
+          npm --prefix examples/researcher-ts ci
+          npm --prefix examples/researcher-ts run build
+          npm --prefix examples/researcher-ts test
+          npm --prefix examples/researcher-ts run build:spin
+          npm --prefix examples/consumer-ts ci
+          npm --prefix examples/consumer-ts run build
+          npm --prefix examples/consumer-ts test
+      - name: Prove starter guards
+        run: |
+          python3 -B -m unittest discover -s scripts/demos -p 'test_*.py' -v
+          python3 -B scripts/test-starter-demos-faults.py
+      - name: Install pinned Spin CLI
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            https://github.com/spinframework/spin/releases/download/v4.1.0/spin-v4.1.0-linux-amd64.tar.gz \
+            --output "$RUNNER_TEMP/spin.tar.gz"
+          echo "aeeb892f94cf861f5302546faa0bdaa82cc4be30539621299746a6dc011f3b5a  $RUNNER_TEMP/spin.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/spin.tar.gz" -C "$RUNNER_TEMP" spin
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Run local zero-key starter demos
+        run: |
+          TEST_DATABASE_URL='postgresql://wasmagenthq_ci@127.0.0.1:5432/wasmagenthq_ci' \
+            python3 -B scripts/demos/run-zero-key-demos.py
+      - name: Compile Bicep
+        run: az bicep build --file infra/aks/main.bicep --stdout >/dev/null
+      - name: Check chart CRDs were synced from config/crd
+        run: scripts/sync-chart-crds.sh --check
+      - name: Lint chart
+        run: >-
+          helm lint charts/wasmagenthq
+          --set-string controller.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          --set-string networkPolicy.kubernetesApiCidrs[0]=192.0.2.1/32
+      - name: Render chart policies
+        run: >-
+          helm template validation charts/wasmagenthq --namespace wasmagenthq-system
+          --set-string controller.image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          --set-string networkPolicy.kubernetesApiCidrs[0]=192.0.2.1/32
+          > /tmp/wasmagenthq-rendered.yaml
+      - name: Shell syntax
+        run: bash -n scripts/*.sh
+      - name: Shellcheck
+        run: shellcheck scripts/*.sh
+      - name: Infrastructure tests
+        run: |
+          pg_restore --version
+          python3 -m unittest discover -s infra/tests -p 'test_*.py' -v
+      - name: Prove OCI release guards
+        run: python3 -B scripts/test-oci-release-faults.py
+      - name: Check Rust formatting
+        run: |
+          for manifest in crates/protocol/Cargo.toml crates/agent/Cargo.toml crates/agent-wit/Cargo.toml crates/wasm-worker/Cargo.toml crates/control-plane/Cargo.toml benchmarks/rust-container-agent/Cargo.toml benchmarks/rust-shared-worker/Cargo.toml examples/researcher-rust/Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" --all -- --check
+          done
+      - name: Lint Rust crates
+        run: |
+          for manifest in crates/protocol/Cargo.toml crates/agent/Cargo.toml crates/wasm-worker/Cargo.toml crates/control-plane/Cargo.toml benchmarks/rust-container-agent/Cargo.toml benchmarks/rust-shared-worker/Cargo.toml examples/researcher-rust/Cargo.toml; do
+            cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+          done
+          cargo clippy --locked --manifest-path crates/agent-wit/Cargo.toml --workspace --target wasm32-wasip2 -- -D warnings
+      - name: Validate PostgreSQL migration
+        run: |
+          set -euo pipefail
+          psql_args=(
+            --host 127.0.0.1
+            --port 5432
+            --username wasmagenthq_ci
+            --dbname wasmagenthq_ci
+          )
+          psql "${psql_args[@]}" --set ON_ERROR_STOP=1 --file migrations/0001_control_plane.sql
+          for migration in migrations/00{02,03,04,05,06,07,08,09,10,11,12,13}_*.sql; do
+            psql "${psql_args[@]}" --set ON_ERROR_STOP=1 --file "$migration"
+          done
+          psql "${psql_args[@]}" --set ON_ERROR_STOP=1 \
+            --command 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
+      - name: Test PostgreSQL integration
+        run: |
+          set -euo pipefail
+          missing_db_output="$(mktemp)"
+          trap 'rm -f "$missing_db_output"' EXIT
+          if env -u TEST_DATABASE_URL cargo test --locked --manifest-path crates/control-plane/Cargo.toml \
+            --test provider_spend_limits advisory_lock_serializes_contending_reservations -- --exact \
+            >"$missing_db_output" 2>&1; then
+            echo "Provider spend integration test silently passed without a database" >&2
+            exit 1
+          fi
+          grep -q 'TEST_DATABASE_URL is required for provider spend tests' "$missing_db_output"
+          test_database_url='postgresql://wasmagenthq_ci@127.0.0.1:5432/wasmagenthq_ci'
+          : "${test_database_url:?TEST_DATABASE_URL configuration is required}"
+          if ! pg_isready --quiet --host 127.0.0.1 --port 5432 \
+            --username wasmagenthq_ci --dbname wasmagenthq_ci; then
+            echo "PostgreSQL integration database is unavailable" >&2
+            exit 1
+          fi
+          integration_targets=(postgres_integration provider_spend_limits app_api_postgres)
+          for integration_target in "${integration_targets[@]}"; do
+            integration_test_count="$(
+              cargo test --locked --manifest-path crates/control-plane/Cargo.toml \
+                --test "$integration_target" -- --list |
+                python3 -c 'import sys; print(sum(line.rstrip().endswith(": test") for line in sys.stdin))'
+            )"
+            if (( integration_test_count < 1 )); then
+              printf 'No tests were discovered for mandatory PostgreSQL target %s\n' \
+                "$integration_target" >&2
+              exit 1
+            fi
+            TEST_DATABASE_URL="$test_database_url" \
+              cargo test --locked --manifest-path crates/control-plane/Cargo.toml --test "$integration_target"
+            printf 'PostgreSQL integration target %s executed: %s\n' \
+              "$integration_target" "$integration_test_count"
+          done
+      - name: Test live TypeScript SDK contract and wasm-worker E2E
+        run: |
+          set -euo pipefail
+          test_database_url='postgresql://wasmagenthq_ci@127.0.0.1:5432/wasmagenthq_ci'
+          cargo test --locked --manifest-path crates/control-plane/Cargo.toml \
+            --test app_api_postgres typescript_sdk_live_contract -- --exact --ignored --list |
+            grep -Fx 'typescript_sdk_live_contract: test'
+          TEST_DATABASE_URL="$test_database_url" \
+            python3 -B scripts/test-live-callagent-e2e.py
+      - name: Test Rust crates
+        run: |
+          set -euo pipefail
+          test_database_url='postgresql://wasmagenthq_ci@127.0.0.1:5432/wasmagenthq_ci'
+          for manifest in crates/protocol/Cargo.toml crates/agent/Cargo.toml crates/wasm-worker/Cargo.toml crates/control-plane/Cargo.toml benchmarks/rust-container-agent/Cargo.toml benchmarks/rust-shared-worker/Cargo.toml examples/researcher-rust/Cargo.toml; do
+            if [[ "$manifest" == "crates/control-plane/Cargo.toml" ]]; then
+              TEST_DATABASE_URL="$test_database_url" \
+                cargo test --locked --manifest-path "$manifest"
+            else
+              cargo test --locked --manifest-path "$manifest"
+            fi
+          done
+      - name: Prove provider capability protections
+        run: python3 scripts/test-provider-capabilities-faults.py
+      - name: Prove provider spend protections
+        run: |
+          TEST_DATABASE_URL='postgresql://wasmagenthq_ci@127.0.0.1:5432/wasmagenthq_ci' \
+            python3 scripts/test-provider-spend-faults.py
+      - name: Prove OpenAI-compatible provider protections
+        run: |
+          TEST_DATABASE_URL='postgresql://wasmagenthq_ci@127.0.0.1:5432/wasmagenthq_ci' \
+            python3 scripts/test-openai-provider-faults.py
+      - name: Prove application API protections
+        run: |
+          TEST_DATABASE_URL='postgresql://wasmagenthq_ci@127.0.0.1:5432/wasmagenthq_ci' \
+            python3 scripts/test-app-api-faults.py
+      - name: Prove isolated conformance controls
+        run: python3 scripts/test-non-azure-conformance-faults.py
+      - name: Prove metrics controls
+        run: python3 scripts/test-metrics-faults.py
+      - name: Prove benchmark controls
+        run: python3 scripts/test-benchmarks-faults.py
+      - name: Prove shared-worker isolation and manifest controls
+        run: python3 -B scripts/test-shared-worker-faults.py
+      - name: Build release Wasm agent
+        run: cargo build --locked --manifest-path crates/agent/Cargo.toml --target wasm32-wasip1 --release
+      - name: Test and build shared-worker WIT contract and wasm32-wasip2 guests
+        run: |
+          cargo test --locked --manifest-path crates/agent-wit/Cargo.toml -p wasmagenthq-agent-wit
+          cargo build --locked --manifest-path crates/agent-wit/Cargo.toml --workspace --target wasm32-wasip2 --release
+      - name: Build release Rust Researcher starter
+        run: cargo build --locked --manifest-path examples/researcher-rust/Cargo.toml --target wasm32-wasip1 --release
+      - name: Stop local PostgreSQL 17
+        if: always()
+        run: /usr/local/bin/local-postgres.sh stop

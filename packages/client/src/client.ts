@@ -1,0 +1,247 @@
+import {
+  WasmAgentHQError, TaskTimeoutError, RedirectRefusedError, ResponseTooLargeError,
+  errorForStatus,
+} from "./errors.js";
+import type {
+  AgentInfo, ApprovalDecisionOptions, ClientOptions, CreateTaskOptions, CreateTaskRequest,
+  RequestApprovalOptions, RequestOptions, TaskRecord, TaskResult, TransitionTaskRequest,
+  WaitForTaskOptions,
+} from "./types.js";
+
+function positiveInteger(value: number, name: string, max = 2_147_483_647): number {
+  if (!Number.isSafeInteger(value) || value <= 0 || value > max) {
+    throw new RangeError(`${name} must be a positive integer no greater than ${max}`);
+  }
+  return value;
+}
+
+function abortError(): DOMException {
+  return new DOMException("The operation was aborted", "AbortError");
+}
+
+function withAbort<T>(promise: PromiseLike<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      void Promise.resolve(promise).catch(() => {});
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(promise).then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
+async function readBody(response: Response, limit: number, signal: AbortSignal): Promise<string> {
+  const length = response.headers.get("content-length");
+  if (length !== null && /^\d+$/.test(length) && Number(length) > limit) {
+    if (response.body) void response.body.cancel().catch(() => {});
+    throw new ResponseTooLargeError("Application API response exceeds the configured limit");
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await withAbort(reader.read(), signal);
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        throw new ResponseTooLargeError("Application API response exceeds the configured limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function taskPath(id: string): string {
+  if (typeof id !== "string" || !id || id === "." || id === "..") throw new TypeError("Invalid task ID");
+  return `/v1/tasks/${encodeURIComponent(id)}`;
+}
+
+export class WasmAgentHQClient {
+  private readonly baseUrl: string;
+  private readonly getToken: () => Promise<string>;
+  private readonly timeoutMs: number;
+  private readonly maxResponseBytes: number;
+  private readonly fetch: typeof globalThis.fetch;
+
+  constructor(options: ClientOptions) {
+    let url: URL;
+    try { url = new URL(options.baseUrl); } catch { throw new TypeError("Invalid base URL"); }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.href.includes("?") || url.href.includes("#")) {
+      throw new TypeError("Base URL must be an HTTP(S) URL without credentials, query, or fragment");
+    }
+    if ((typeof options.token === "string") === (typeof options.getToken === "function")) {
+      throw new TypeError("Supply exactly one token or getToken");
+    }
+    this.baseUrl = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+    if (typeof options.getToken === "function") {
+      this.getToken = options.getToken;
+    } else {
+      const token = options.token;
+      if (typeof token !== "string") throw new TypeError("A token is required");
+      this.getToken = async () => token;
+    }
+    this.timeoutMs = positiveInteger(options.timeoutMs ?? 30_000, "timeoutMs");
+    this.maxResponseBytes = positiveInteger(options.maxResponseBytes ?? 256 * 1024, "maxResponseBytes");
+    this.fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  private async request<T>(path: string, method: "GET" | "POST", options: RequestOptions = {}, body?: unknown, key?: string): Promise<T> {
+    const timeout = positiveInteger(options.timeoutMs ?? this.timeoutMs, "timeoutMs");
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(abortError());
+    if (options.signal?.aborted) onAbort();
+    else options.signal?.addEventListener("abort", onAbort, { once: true });
+    // sdlc-keep-reason: request timeout and polling backoff timers for HTTP client
+    const timer = setTimeout(() => controller.abort(new TaskTimeoutError("Application API request timed out")), timeout);
+    try {
+      const token = await withAbort(Promise.resolve().then(() => {
+        controller.signal.throwIfAborted();
+        return this.getToken();
+      }), controller.signal);
+      const headers = new Headers({ authorization: `Bearer ${token}` });
+      if (body !== undefined) headers.set("content-type", "application/json");
+      if (key !== undefined) headers.set("idempotency-key", key);
+      const init: RequestInit = { method, headers, redirect: "manual", signal: controller.signal };
+      if (body !== undefined) init.body = JSON.stringify(body);
+      const response = await withAbort(Promise.resolve().then(() => {
+        controller.signal.throwIfAborted();
+        return this.fetch(`${this.baseUrl}${path}`, init);
+      }), controller.signal);
+      if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+        if (response.body) void response.body.cancel().catch(() => {});
+        throw new RedirectRefusedError("Application API redirect refused", response.status);
+      }
+      if (!response.ok) {
+        if (response.body) void response.body.cancel().catch(() => {});
+        throw errorForStatus(response.status);
+      }
+      const text = await readBody(response, this.maxResponseBytes, controller.signal);
+      try { return JSON.parse(text) as T; }
+      catch { throw new WasmAgentHQError("Application API returned invalid JSON", response.status); }
+    } catch (error) {
+      if (controller.signal.aborted) throw controller.signal.reason;
+      if (error instanceof WasmAgentHQError) throw error;
+      // Fetch and token provider errors may contain credentials; do not expose them.
+      throw new WasmAgentHQError("Application API request failed");
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  async listAgents(options?: RequestOptions): Promise<AgentInfo[]> {
+    const response = await this.request<{ agents: AgentInfo[] }>("/v1/agents", "GET", options);
+    return response.agents;
+  }
+
+  createTask(request: CreateTaskRequest, options: CreateTaskOptions = {}): Promise<TaskRecord> {
+    if (request.idempotencyKey !== undefined && options.idempotencyKey !== undefined && request.idempotencyKey !== options.idempotencyKey) {
+      throw new TypeError("Conflicting idempotency keys");
+    }
+    const key = options.idempotencyKey ?? request.idempotencyKey ?? globalThis.crypto.randomUUID();
+    return this.request("/v1/tasks", "POST", options, request, key);
+  }
+
+  getTask(taskId: string, options?: RequestOptions): Promise<TaskRecord> {
+    return this.request(taskPath(taskId), "GET", options);
+  }
+
+  getTaskResult(taskId: string, options?: RequestOptions): Promise<TaskResult> {
+    return this.request(`${taskPath(taskId)}/result`, "GET", options);
+  }
+
+  transitionTask(taskId: string, request: TransitionTaskRequest, options?: RequestOptions): Promise<TaskRecord> {
+    return this.request(`${taskPath(taskId)}/transition`, "POST", options, request);
+  }
+
+  requestApproval(taskId: string, request: RequestApprovalOptions, options?: RequestOptions): Promise<TaskRecord> {
+    return this.transitionTask(taskId, {
+      action: "request_approval",
+      idempotencyKey: request.idempotencyKey ?? globalThis.crypto.randomUUID(),
+      expectedCheckpointVersion: request.expectedCheckpointVersion,
+      expectedAttempt: request.expectedAttempt,
+      approvalPrompt: request.approvalPrompt,
+      ...(request.checkpoint !== undefined ? { checkpoint: request.checkpoint } : {}),
+    }, options);
+  }
+
+  approveTask(taskId: string, request: ApprovalDecisionOptions, options?: RequestOptions): Promise<TaskRecord> {
+    return this.transitionTask(taskId, {
+      action: "approve",
+      idempotencyKey: request.idempotencyKey ?? globalThis.crypto.randomUUID(),
+      expectedCheckpointVersion: request.expectedCheckpointVersion,
+      expectedAttempt: request.expectedAttempt,
+      approvedBy: request.approvedBy,
+      ...(request.checkpoint !== undefined ? { checkpoint: request.checkpoint } : {}),
+    }, options);
+  }
+
+  rejectTask(taskId: string, request: ApprovalDecisionOptions, options?: RequestOptions): Promise<TaskRecord> {
+    return this.transitionTask(taskId, {
+      action: "reject",
+      idempotencyKey: request.idempotencyKey ?? globalThis.crypto.randomUUID(),
+      expectedCheckpointVersion: request.expectedCheckpointVersion,
+      expectedAttempt: request.expectedAttempt,
+      approvedBy: request.approvedBy,
+      ...(request.checkpoint !== undefined ? { checkpoint: request.checkpoint } : {}),
+    }, options);
+  }
+
+  cancelTask(taskId: string, options?: RequestOptions): Promise<TaskRecord> {
+    return this.request(`${taskPath(taskId)}/cancel`, "POST", options);
+  }
+
+  async waitForTask(taskId: string, options: WaitForTaskOptions = {}): Promise<TaskRecord> {
+    const timeout = positiveInteger(options.timeoutMs ?? this.timeoutMs, "timeoutMs");
+    const interval = positiveInteger(options.pollIntervalMs ?? 1000, "pollIntervalMs", 60_000);
+    const deadline = Date.now() + timeout;
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(abortError());
+    if (options.signal?.aborted) onAbort();
+    else options.signal?.addEventListener("abort", onAbort, { once: true });
+    // sdlc-keep-reason: request timeout and polling backoff timers for HTTP client
+    const timer = setTimeout(() => controller.abort(new TaskTimeoutError("Task polling timed out")), timeout);
+    try {
+      while (true) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new TaskTimeoutError("Task polling timed out");
+        const task = await this.getTask(taskId, { signal: controller.signal, timeoutMs: Math.min(this.timeoutMs, remaining) });
+        if (["Completed", "Failed", "Cancelled"].includes(task.phase)) return task;
+        let pause: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await withAbort(new Promise<void>(resolve => {
+            // sdlc-keep-reason: request timeout and polling backoff timers for HTTP client
+            pause = setTimeout(resolve, Math.min(interval, Math.max(0, deadline - Date.now())));
+          }), controller.signal);
+        } finally {
+          clearTimeout(pause);
+        }
+      }
+    } catch (error) {
+      if (controller.signal.aborted) throw controller.signal.reason;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+}

@@ -1,0 +1,10 @@
+.artifacts/
+conformance-results/
+core
+core.*
+packages/client/node_modules/
+packages/client/dist/
+examples/**/node_modules/
+examples/**/dist/
+examples/**/target/
+examples/**/.spin/

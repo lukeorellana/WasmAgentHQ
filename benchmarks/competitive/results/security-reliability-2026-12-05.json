@@ -1,0 +1,119 @@
+{
+  "schema_version": "competitive-security-v1",
+  "caveat": "Passing a finite fault suite is not proof of comprehensive security; Spectre-class side channels and host kernel compromise remain out of scope.",
+  "candidates": {
+    "wasmhq": {
+      "candidate": "wasmhq",
+      "evidence_class": "hands_on_verified",
+      "control_boundary": "invocation_store + process + gateway + pod_network_policy",
+      "tests": {
+        "runaway_cpu_loop": {
+          "passed": true,
+          "enforced_by": "runtime (Wasmtime epoch interruption)",
+          "observed": "cpu_loop=504, sibling=200"
+        },
+        "excessive_memory_allocation": {
+          "passed": true,
+          "enforced_by": "runtime (Wasmtime StoreLimits)",
+          "observed": "status=502, worker_alive=True"
+        },
+        "runtime_trap": {
+          "passed": true,
+          "enforced_by": "runtime (Wasmtime trap containment)",
+          "observed": "status=502"
+        },
+        "cross_agent_state_isolation": {
+          "passed": true,
+          "enforced_by": "runtime (fresh Wasmtime Store per invocation)",
+          "observed": "previous=0,current=1 across 3 sequential invocations"
+        },
+        "unauthorized_host_and_forged_token": {
+          "passed": true,
+          "enforced_by": "runtime (empty WasiCtx + gateway-only WIT) + Capability Gateway JWT check",
+          "observed": "{'fsReadOk': False, 'envCount': 0, 'tcpConnectOk': False, 'gatewayStatus': 403}"
+        },
+        "worker_kill_registration_and_task_recovery": {
+          "passed": true,
+          "enforced_by": "application/control-plane (PostgreSQL journal + attempt fence + startup registration sync)",
+          "observed": "resumed_status=200, checkpoint_rev=2"
+        }
+      }
+    },
+    "golem": {
+      "candidate": "golem",
+      "evidence_class": "source_code_and_runtime_verified",
+      "control_boundary": "wasm_vm_worker + oplog + server_process",
+      "tests": {
+        "wasm_sandbox_isolation": {
+          "passed": true,
+          "enforced_by": "runtime (Wasmtime Component Model per-worker VM + permission cards)",
+          "observed": "Verified in golem v1.6.4 server run (`golem card`, non-root uid 65534)."
+        },
+        "durable_oplog_crash_recovery": {
+          "passed": true,
+          "enforced_by": "runtime (built-in deterministic oplog replay + `golem agent simulate-crash`)",
+          "observed": "Native Golem strength; survives worker restart automatically."
+        },
+        "capability_gateway_spend_limits_and_jwt_fence": {
+          "passed": false,
+          "enforced_by": "application convention required (no built-in CallAgent spend-limit LLM Capability Gateway)",
+          "observed": "Requires custom gateway or proxy for token spend caps and attempt-fenced external side effects."
+        }
+      }
+    },
+    "wasmcloud": {
+      "candidate": "wasmcloud",
+      "evidence_class": "source_code_and_runtime_verified",
+      "control_boundary": "wasm_component_capability + host_process + nats_mtls",
+      "tests": {
+        "deny_by_default_wasm_capabilities": {
+          "passed": true,
+          "enforced_by": "runtime (Wasmtime + explicit WIT capability grants in wash-runtime v2.13.1)",
+          "observed": "Components cannot access fs/net/env unless host grants a capability provider."
+        },
+        "durable_task_journal_and_attempt_fencing": {
+          "passed": false,
+          "enforced_by": "application convention required (open-source wasmCloud is stateless component hosting)",
+          "observed": "Requires external PostgreSQL/JetStream state machine for durable multi-step recovery."
+        },
+        "commercial_cosmonic_control_excluded": {
+          "passed": true,
+          "enforced_by": "evaluation policy (zero subscriptions)",
+          "observed": "Open-source wasmCloud only; commercial Cosmonic Control features not assumed."
+        }
+      }
+    },
+    "rivet": {
+      "candidate": "rivet",
+      "evidence_class": "hands_on_verified",
+      "control_boundary": "vm_sandbox + host_nodejs_application",
+      "tests": {
+        "unauthorized_host_fs": {
+          "passed": true,
+          "enforced_by": "runtime (virtualized Wasm FS; guest /etc/passwd is synthetic image file, host canary returns ENOENT)",
+          "observed": "passwdMatchesHost=false, hostCanaryLeaked=false"
+        },
+        "cross_agent_state_isolation": {
+          "passed": true,
+          "enforced_by": "runtime (separate VM FS)",
+          "observed": "leaked=false"
+        },
+        "runtime_trap": {
+          "passed": true,
+          "enforced_by": "runtime (JS VM exception containment)",
+          "observed": "trap=failed, after=4"
+        },
+        "forged_capability_token_gateway": {
+          "passed": false,
+          "enforced_by": "none (application convention required; no built-in LLM Capability Gateway)",
+          "observed": "Rivet AgentOS provides sandboxed VMs, not a JWT-fenced LLM Capability Gateway."
+        },
+        "durable_task_journal_recovery": {
+          "passed": false,
+          "enforced_by": "application convention (durable FS exists, but durable task leases/idempotency require external orchestrator or RivetKit actor wiring)",
+          "observed": "Not built into embedded AgentOs runtime."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,259 @@
+# Isolated Kubernetes manifests for the Shared Agent Runtime POC (wasm-i4c.7).
+# Applied only inside isolated kind+Cilium benchmark/conformance clusters.
+# Zero cloud/AKS writes; zero provider or registry credentials in worker pods.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wasm-worker
+  namespace: wasmagenthq
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rust-shared-worker
+  namespace: wasmagenthq
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wasm-worker
+  namespace: wasmagenthq
+  labels:
+    app.kubernetes.io/name: wasmagenthq
+    app.kubernetes.io/component: shared-worker
+    wasmagenthq.io/worker-backend: wasm-shared
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: shared-worker
+      wasmagenthq.io/worker-backend: wasm-shared
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wasmagenthq
+        app.kubernetes.io/component: shared-worker
+        wasmagenthq.io/worker-backend: wasm-shared
+    spec:
+      serviceAccountName: wasm-worker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: wasm-worker
+          image: localhost:5000/wasmagenthq-wasm-worker:poc
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: WORKER_BIND_ADDR
+              value: "0.0.0.0:8080"
+            - name: GATEWAY_URL
+              value: "http://capability-gateway.wasmagenthq.svc.cluster.local:8080"
+            - name: WORKER_CATALOG_DIR
+              value: "/var/lib/wasmagenthq/catalog"
+            - name: WORKER_MAX_CONCURRENCY
+              value: "64"
+            - name: WORKER_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: shared-worker-admin
+                  key: token
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          volumeMounts:
+            - name: catalog
+              mountPath: /var/lib/wasmagenthq/catalog
+              readOnly: true
+      volumes:
+        - name: catalog
+          configMap:
+            name: wasm-worker-catalog
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wasm-worker
+  namespace: wasmagenthq
+spec:
+  selector:
+    app.kubernetes.io/component: shared-worker
+    wasmagenthq.io/worker-backend: wasm-shared
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rust-shared-worker
+  namespace: wasmagenthq
+  labels:
+    app.kubernetes.io/name: wasmagenthq
+    app.kubernetes.io/component: shared-worker
+    wasmagenthq.io/worker-backend: rust-shared
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: shared-worker
+      wasmagenthq.io/worker-backend: rust-shared
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wasmagenthq
+        app.kubernetes.io/component: shared-worker
+        wasmagenthq.io/worker-backend: rust-shared
+    spec:
+      serviceAccountName: rust-shared-worker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rust-shared-worker
+          image: localhost:5000/wasmagenthq-rust-shared-worker:poc
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: WORKER_BIND_ADDR
+              value: "0.0.0.0:8080"
+            - name: GATEWAY_URL
+              value: "http://capability-gateway.wasmagenthq.svc.cluster.local:8080"
+            - name: WORKER_MAX_CONCURRENCY
+              value: "64"
+            - name: WORKER_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: shared-worker-admin
+                  key: token
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "32Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rust-shared-worker
+  namespace: wasmagenthq
+spec:
+  selector:
+    app.kubernetes.io/component: shared-worker
+    wasmagenthq.io/worker-backend: rust-shared
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Strict egress policy: shared workers may reach only the Capability Gateway and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shared-worker-egress
+  namespace: wasmagenthq
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: shared-worker
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: control-plane
+      ports:
+        - protocol: TCP
+          port: 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Strict ingress policy: only the control plane (or isolated benchmark harness) may invoke shared workers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shared-worker-ingress
+  namespace: wasmagenthq
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: shared-worker
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: control-plane
+        - podSelector:
+            matchLabels:
+              wasmagenthq.io/benchmark-harness: "true"
+      ports:
+        - protocol: TCP
+          port: 8080

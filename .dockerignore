@@ -1,0 +1,6 @@
+.git
+.artifacts
+conformance-results
+**/target
+core
+core.*

@@ -1,0 +1,75 @@
+{
+  "apiVersion": "core.spinkube.dev/v1alpha1",
+  "kind": "SpinApp",
+  "metadata": {
+    "name": "wa-8a8e3a5466cef309e2c94c089485099b8306f5c7a1f51058",
+    "namespace": "test",
+    "labels": {
+      "app.kubernetes.io/managed-by": "wasmagenthq"
+    },
+    "annotations": {
+      "wasmagenthq.io/runtime-revision": "8a8e3a5466cef309e2c94c089485099b8306f5c7a1f510580eca5990f66f8b8d",
+      "wasmagenthq.io/logical-agent": "coordinator",
+      "wasmagenthq.io/policy-snapshot": "{\"image\":\"registry.invalid/wasmagenthq/agent@sha256:1514ccf4407a69391200482b5d1d0c41f29e547d1139d83f271089388182106d\",\"serviceName\":\"coordinator\",\"capabilities\":[\"task.delegate\"],\"allowedDelegateAgents\":[\"researcher\"],\"limits\":{\"maxDurationSeconds\":300,\"maxChildTasks\":1,\"maxModelTokens\":0}}",
+      "wasmagenthq.io/reconcile-hash": "68626ab1a696395d4b9044f80ccf21713ae5dc1d5f3e3e50f923740a19a8fee3"
+    }
+  },
+  "spec": {
+    "checks": {
+      "liveness": {
+        "failureThreshold": 3,
+        "httpGet": {
+          "httpHeaders": [],
+          "path": "/healthz"
+        },
+        "initialDelaySeconds": 10,
+        "periodSeconds": 10,
+        "successThreshold": 1,
+        "timeoutSeconds": 1
+      },
+      "readiness": {
+        "failureThreshold": 3,
+        "httpGet": {
+          "httpHeaders": [],
+          "path": "/healthz"
+        },
+        "initialDelaySeconds": 10,
+        "periodSeconds": 5,
+        "successThreshold": 1,
+        "timeoutSeconds": 1
+      }
+    },
+    "enableAutoscaling": false,
+    "executor": "containerd-shim-spin",
+    "image": "registry.invalid/wasmagenthq/agent@sha256:1514ccf4407a69391200482b5d1d0c41f29e547d1139d83f271089388182106d",
+    "imagePullSecrets": [
+      {
+        "name": "acr-pull"
+      }
+    ],
+    "podLabels": {
+      "app.kubernetes.io/component": "agent",
+      "app.kubernetes.io/managed-by": "wasmagenthq",
+      "app.kubernetes.io/name": "wasmagenthq"
+    },
+    "replicas": 1,
+    "resources": {
+      "limits": {
+        "cpu": "250m",
+        "memory": "256Mi"
+      },
+      "requests": {
+        "cpu": "10m",
+        "memory": "32Mi"
+      }
+    },
+    "runtimeConfig": {},
+    "serviceAccountName": "wasmagenthq-wasmagenthq-agent",
+    "variables": [
+      {
+        "name": "gateway_url",
+        "value": "http://wasmagenthq-wasmagenthq-controller:8080"
+      }
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+; PostgreSQL database dump
+;
+; Archive created at 2026-11-23 00:28:42 UTC
+;     dbname: verify_fixture_incomplete
+;     TOC Entries: 34
+;     Compression: gzip
+;     Dump Version: 1.16-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 17.12
+;     Dumped by pg_dump version: 17.12
+;
+;
+; Selected TOC Entries:
+;
+219; 1259 16490 TABLE public attempts unit08synthetic
+221; 1259 16504 TABLE public checkpoints unit08synthetic
+220; 1259 16497 TABLE public leases unit08synthetic
+222; 1259 16511 TABLE public operations unit08synthetic
+223; 1259 16518 TABLE public parent_child_links unit08synthetic
+217; 1259 16476 TABLE public policy_snapshots unit08synthetic
+224; 1259 16525 TABLE public results unit08synthetic
+226; 1259 16539 TABLE public runtime_admissions unit08synthetic
+225; 1259 16532 TABLE public runtime_lifecycle unit08synthetic
+218; 1259 16483 TABLE public tasks unit08synthetic
+3510; 0 16490 TABLE DATA public attempts unit08synthetic
+3512; 0 16504 TABLE DATA public checkpoints unit08synthetic
+3511; 0 16497 TABLE DATA public leases unit08synthetic
+3513; 0 16511 TABLE DATA public operations unit08synthetic
+3514; 0 16518 TABLE DATA public parent_child_links unit08synthetic
+3508; 0 16476 TABLE DATA public policy_snapshots unit08synthetic
+3515; 0 16525 TABLE DATA public results unit08synthetic
+3517; 0 16539 TABLE DATA public runtime_admissions unit08synthetic
+3516; 0 16532 TABLE DATA public runtime_lifecycle unit08synthetic
+3509; 0 16483 TABLE DATA public tasks unit08synthetic
+3348; 2606 16496 CONSTRAINT public attempts attempts_pkey unit08synthetic
+3352; 2606 16510 CONSTRAINT public checkpoints checkpoints_pkey unit08synthetic
+3350; 2606 16503 CONSTRAINT public leases leases_pkey unit08synthetic
+3354; 2606 16517 CONSTRAINT public operations operations_pkey unit08synthetic
+3356; 2606 16524 CONSTRAINT public parent_child_links parent_child_links_pkey unit08synthetic
+3344; 2606 16482 CONSTRAINT public policy_snapshots policy_snapshots_pkey unit08synthetic
+3358; 2606 16531 CONSTRAINT public results results_pkey unit08synthetic
+3362; 2606 16545 CONSTRAINT public runtime_admissions runtime_admissions_pkey unit08synthetic
+3360; 2606 16538 CONSTRAINT public runtime_lifecycle runtime_lifecycle_pkey unit08synthetic
+3346; 2606 16489 CONSTRAINT public tasks tasks_pkey unit08synthetic

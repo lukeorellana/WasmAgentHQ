@@ -1,0 +1,148 @@
+{
+  "schema_version": "k8s-small-node-v2",
+  "timestamp_utc": "2026-12-06T23:31:02.996005+00:00",
+  "budget": "small-4g",
+  "preregistered_thresholds": {
+    "required_concurrencies": [
+      10,
+      50
+    ],
+    "max_error_rate": 0.02,
+    "max_p95_ms_c10": 250.0,
+    "max_oom_kills": 0
+  },
+  "kube_context": "kind-wasmagenthq-bench-smallnode",
+  "node_budget": {
+    "node_container": "wasmagenthq-bench-smallnode-control-plane",
+    "requested_node_memory_bytes": 4294967296,
+    "docker_memory_limit_bytes": 4294967296,
+    "node_limit_enforced": true
+  },
+  "node_allocatable": {
+    "node_name": "wasmagenthq-bench-smallnode-control-plane",
+    "capacity": {
+      "cpu": "2",
+      "ephemeral-storage": "75076664Ki",
+      "hugepages-1Gi": "0",
+      "hugepages-2Mi": "0",
+      "memory": "8121080Ki",
+      "pods": "110"
+    },
+    "allocatable": {
+      "cpu": "2",
+      "ephemeral-storage": "75076664Ki",
+      "hugepages-1Gi": "0",
+      "hugepages-2Mi": "0",
+      "memory": "8121080Ki",
+      "pods": "110"
+    }
+  },
+  "pods": {
+    "wasm-worker": {
+      "pod": "wasm-worker-77b8b965c9-m2kp5",
+      "container": "wasm-worker",
+      "cgroup_memory_max_bytes": 536870912,
+      "cgroup_memory_current_bytes": 11636736,
+      "process_rss_bytes": 24813568,
+      "enforced": true
+    },
+    "control-plane": {
+      "pod": "wasmagenthq-wasmagenthq-controller-98d7c5f79-tgbnc",
+      "container": "controller",
+      "cgroup_memory_max_bytes": 268435456,
+      "cgroup_memory_current_bytes": 11317248,
+      "process_rss_bytes": 15437824,
+      "enforced": true
+    },
+    "postgresql": {
+      "pod": "wasmagenthq-wasmagenthq-postgresql-0",
+      "container": "postgresql",
+      "cgroup_memory_max_bytes": 1073741824,
+      "cgroup_memory_current_bytes": 78114816,
+      "process_rss_bytes": 30941184,
+      "enforced": true
+    }
+  },
+  "memory_summary": {
+    "worker_rss_bytes": 24813568,
+    "complete_stack_cgroup_bytes": 101068800,
+    "peak_worker_rss_bytes": 39301120,
+    "peak_app_stack_cgroup_bytes": 109809664,
+    "peak_node_cgroup_bytes": 4294905856,
+    "cluster_and_cilium_overhead_bytes": 4193316864
+  },
+  "continuous_telemetry": {
+    "sample_count": 145,
+    "idle_worker_rss_bytes": 24813568,
+    "peak_worker_rss_bytes": 39301120,
+    "steady_worker_rss_bytes": 32821248,
+    "worker_rss_growth_bytes": 8007680,
+    "idle_app_stack_cgroup_bytes": 102481920,
+    "peak_app_stack_cgroup_bytes": 109809664,
+    "steady_app_stack_cgroup_bytes": 95977472,
+    "idle_node_cgroup_bytes": 2984501248,
+    "peak_node_cgroup_bytes": 4294905856,
+    "steady_node_cgroup_bytes": 4289294336,
+    "cluster_and_cilium_overhead_bytes": 4193316864
+  },
+  "oom_kill_events": 0,
+  "sustained_worker_http_load": {
+    "c10": {
+      "duration_seconds": 360.02,
+      "concurrency": 10,
+      "completed_ok": 145380,
+      "errors": 0,
+      "error_rate": 0.0,
+      "backpressure_429_503": 0,
+      "status_counts": {
+        "200": 145380
+      },
+      "throughput_rps": 403.82,
+      "p50_ms": 17.92,
+      "p95_ms": 33.724,
+      "p99_ms": 47.075
+    },
+    "c50": {
+      "duration_seconds": 315.06,
+      "concurrency": 50,
+      "completed_ok": 143850,
+      "errors": 0,
+      "error_rate": 0.0,
+      "backpressure_429_503": 0,
+      "status_counts": {
+        "200": 143850
+      },
+      "throughput_rps": 456.58,
+      "p50_ms": 75.884,
+      "p95_ms": 128.17,
+      "p99_ms": 166.163
+    },
+    "c100": {
+      "duration_seconds": 225.06,
+      "concurrency": 100,
+      "completed_ok": 103500,
+      "errors": 0,
+      "error_rate": 0.0,
+      "backpressure_429_503": 0,
+      "status_counts": {
+        "200": 103500
+      },
+      "throughput_rps": 459.87,
+      "p50_ms": 146.846,
+      "p95_ms": 241.632,
+      "p99_ms": 306.179
+    }
+  },
+  "durable_kill_recovery": {
+    "recovered": true,
+    "task_id": "c0800151-5375-46a2-b599-128273455464",
+    "rollout_ms": 275.11,
+    "total_durable_recovery_ms": 991.74,
+    "registration_reconciled": true,
+    "checkpoint_preserved": true,
+    "resume_http_status": 200,
+    "complete_http_status": 200,
+    "stale_duplicate_commit_http_status": 409,
+    "zero_duplicate_committed_effects": true
+  }
+}

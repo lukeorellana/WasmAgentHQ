@@ -1,0 +1,22 @@
+spin_manifest_version = 2
+
+[application]
+name = "wasmagenthq-researcher-rust"
+version = "0.1.0"
+
+[variables]
+gateway_url = { default = "http://capability-gateway.wasmagenthq.svc.cluster.local:8080" }
+
+[[trigger.http]]
+route = "/..."
+component = "researcher"
+
+[component.researcher]
+source = "target/wasm32-wasip1/release/wasmagenthq_researcher_starter.wasm"
+allowed_outbound_hosts = ["{{ gateway_url }}"]
+
+[component.researcher.variables]
+gateway_url = "{{ gateway_url }}"
+
+[component.researcher.build]
+command = "cargo build --locked --target wasm32-wasip1 --release"

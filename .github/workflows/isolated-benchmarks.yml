@@ -1,0 +1,39 @@
+name: Isolated kind benchmarks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmarks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master snapshot
+        with:
+          toolchain: 1.89.0
+          targets: wasm32-wasip1, wasm32-wasip2
+      - name: Install Python dependencies
+        run: python3 -m pip install --disable-pip-version-check --requirement infra/requirements.txt
+      - name: Execute isolated benchmarks
+        run: python3 scripts/run-kind-benchmarks.py --execute --out-dir /tmp/wasmagenthq-benchmarks --samples 10
+      - name: Execute 4-backend shared runtime benchmarks
+        run: python3 scripts/run-shared-runtime-benchmarks.py --execute --out-dir /tmp/wasmagenthq-benchmarks --samples 60
+      - name: Upload measurements
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: isolated-benchmark-results
+          path: |
+            /tmp/wasmagenthq-benchmarks/results.json
+            /tmp/wasmagenthq-benchmarks/results.csv
+            /tmp/wasmagenthq-benchmarks/shared-runtime-results.json
+            /tmp/wasmagenthq-benchmarks/shared-runtime-results.csv
+          if-no-files-found: error
+      - name: Tear down isolated resources
+        if: always()
+        run: python3 scripts/run-kind-benchmarks.py --teardown

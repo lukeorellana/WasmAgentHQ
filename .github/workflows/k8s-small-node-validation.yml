@@ -1,0 +1,70 @@
+name: Small-node Kubernetes validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Execution mode (live provisions an isolated kind + Cilium cluster; plan renders JSON only)
+        type: choice
+        default: live
+        options:
+          - live
+          - plan
+      budget:
+        description: Small-node memory budget profile
+        type: choice
+        default: small-4g
+        options:
+          - small-2g
+          - small-4g
+          - medium-8g
+      duration_seconds:
+        description: Total sustained load duration split across c10/c50/c100 (default 900s = 15m)
+        type: string
+        default: "900"
+
+permissions:
+  contents: read
+
+jobs:
+  small-node-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master snapshot
+        with:
+          toolchain: 1.89.0
+          targets: wasm32-wasip1, wasm32-wasip2
+      - name: Install Python dependencies
+        run: python3 -m pip install --disable-pip-version-check --requirement infra/requirements.txt
+      - name: Provision isolated kind + Cilium cluster and run small-node validation
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/k8s-small-node-artifacts
+          python3 -B scripts/run-k8s-small-node-validation.py \
+            --plan --budget "${{ inputs.budget }}" \
+            --duration-seconds "${{ inputs.duration_seconds }}" \
+            > /tmp/k8s-small-node-artifacts/plan.json
+          cat /tmp/k8s-small-node-artifacts/plan.json
+          if [ "${{ inputs.mode }}" = "live" ]; then
+            python3 -B scripts/run-k8s-small-node-validation.py \
+              --provision-and-execute \
+              --cluster-name wasmagenthq-bench-smallnode \
+              --budget "${{ inputs.budget }}" \
+              --duration-seconds "${{ inputs.duration_seconds }}" \
+              --out /tmp/k8s-small-node-artifacts/receipt.json
+            cat /tmp/k8s-small-node-artifacts/receipt.json
+          fi
+      - name: Upload small-node validation artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: k8s-small-node-validation-${{ inputs.budget }}
+          path: /tmp/k8s-small-node-artifacts
+          if-no-files-found: warn
+      - name: Tear down isolated resources
+        if: always()
+        run: python3 -B scripts/run-k8s-small-node-validation.py --teardown --cluster-name wasmagenthq-bench-smallnode || true

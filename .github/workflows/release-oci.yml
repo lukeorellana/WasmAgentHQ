@@ -1,0 +1,203 @@
+name: Release OCI artifacts
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Chart version to build
+        type: string
+        required: true
+        default: "0.1.0"
+      dry_run:
+        description: Build and verify without publishing
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      repository: ${{ steps.release.outputs.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v4.3.0
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # 1.89.0
+        with:
+          toolchain: 1.89.0
+          targets: wasm32-wasip1
+      - name: Install verification dependencies
+        run: |
+          python3 -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: --requirement infra/requirements-release-oci.txt
+          cargo install --locked cargo-audit --version 0.23.0
+      - name: Validate release and chart
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          DISPATCH_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == push ]]; then
+            version="${REF_NAME#v}"
+          else
+            version="$DISPATCH_VERSION"
+          fi
+          repository="${GITHUB_REPOSITORY,,}"
+          digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          python3 -B scripts/release-oci-pipeline.py --verify-chart \
+            --chart-dir charts/wasmagenthq --version "$version" --controller-digest "$digest"
+          mkdir -p release
+          python3 -B scripts/release-oci-pipeline.py --plan --version "$version" \
+            --repository "$repository" --controller-digest "$digest" \
+            --rust-starter-digest "$digest" --ts-starter-digest "$digest" \
+            --wasm-worker-digest "$digest" \
+            --out release/offline-plan.json
+          printf 'version=%s\nrepository=%s\n' "$version" "$repository" >> "$GITHUB_OUTPUT"
+      - name: Check image pins and scan dependencies
+        run: |
+          set -euo pipefail
+          python3 -B scripts/check-image-pins.py --root .
+          # Ignore three control-plane lockfile advisories for disabled features:
+          # RUSTSEC-2026-0600 (kube-client openssl-tls; crate uses rustls-tls),
+          # RUSTSEC-2026-0459 (libsqlite3-sys; sqlx enables postgres only),
+          # RUSTSEC-2023-0071 (rsa via sqlx-mysql; sqlx enables postgres only).
+          cargo audit --file crates/control-plane/Cargo.lock \
+            --ignore RUSTSEC-2026-0600 \
+            --ignore RUSTSEC-2026-0459 \
+            --ignore RUSTSEC-2023-0071
+          cargo audit --file crates/wasm-worker/Cargo.lock
+          cargo audit --file examples/researcher-rust/Cargo.lock
+          npm --prefix examples/researcher-ts ci --audit=false
+          npm --prefix examples/researcher-ts audit --audit-level=high
+      - name: Build controller, Wasm worker and Wasm starters
+        run: |
+          set -euo pipefail
+          docker build --file crates/control-plane/Dockerfile --tag wasmagenthq-controller:release .
+          docker save wasmagenthq-controller:release --output release/controller.tar
+          docker build --file crates/wasm-worker/Dockerfile --tag wasmagenthq-wasm-worker:release .
+          docker save wasmagenthq-wasm-worker:release --output release/wasm-worker.tar
+          cargo build --locked --manifest-path examples/researcher-rust/Cargo.toml \
+            --target wasm32-wasip1 --release
+          npm --prefix examples/researcher-ts run build:spin
+          cp examples/researcher-rust/target/wasm32-wasip1/release/wasmagenthq_researcher_starter.wasm release/rust.wasm
+          cp examples/researcher-ts/dist/researcher.wasm release/ts.wasm
+          helm package charts/wasmagenthq --destination release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oci-release-build
+          path: |
+            release/controller.tar
+            release/wasm-worker.tar
+            release/rust.wasm
+            release/ts.wasm
+            release/wasmagenthq-*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false) }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: oci-release-build
+          path: release
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v4.3.0
+      - name: Install pinned release dependencies
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            https://github.com/spinframework/spin/releases/download/v4.1.0/spin-v4.1.0-linux-amd64.tar.gz \
+            --output "$RUNNER_TEMP/spin.tar.gz"
+          echo "aeeb892f94cf861f5302546faa0bdaa82cc4be30539621299746a6dc011f3b5a  $RUNNER_TEMP/spin.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/spin.tar.gz" -C "$RUNNER_TEMP" spin
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Publish and record immutable digests
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          VERSION: ${{ needs.build.outputs.version }}
+          REPOSITORY: ${{ needs.build.outputs.repository }}
+        run: |
+          set -euo pipefail
+          registry_config="$(mktemp -d "$RUNNER_TEMP/registry-config.XXXXXX")"
+          export DOCKER_CONFIG="$registry_config/docker"
+          export HELM_REGISTRY_CONFIG="$registry_config/helm/registry.json"
+          export XDG_CONFIG_HOME="$registry_config/xdg"
+          cleanup() {
+            docker logout ghcr.io || true
+            helm registry logout ghcr.io || true
+            rm -rf -- "$registry_config"
+          }
+          trap cleanup EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | spin registry login ghcr.io --username "$ACTOR" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          owner="${REPOSITORY%%/*}"
+          base="ghcr.io/$REPOSITORY"
+          tag="${VERSION//+/_}"
+          digest() {
+            local values
+            values="$(grep -Eo 'sha256:[0-9a-f]{64}' "$1" | sort -u)"
+            [[ "$values" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+              echo "Expected exactly one SHA-256 digest in $1" >&2
+              return 1
+            }
+            printf '%s' "$values"
+          }
+          docker load --input release/controller.tar
+          docker tag wasmagenthq-controller:release "$base/controller:$tag"
+          docker push "$base/controller:$tag" 2>&1 | tee "$RUNNER_TEMP/controller-push.log"
+          controller_digest="$(digest "$RUNNER_TEMP/controller-push.log")"
+          docker load --input release/wasm-worker.tar
+          docker tag wasmagenthq-wasm-worker:release "$base/wasm-worker:$tag"
+          docker push "$base/wasm-worker:$tag" 2>&1 | tee "$RUNNER_TEMP/worker-push.log"
+          wasm_worker_digest="$(digest "$RUNNER_TEMP/worker-push.log")"
+          mkdir -p examples/researcher-rust/target/wasm32-wasip1/release examples/researcher-ts/dist
+          cp release/rust.wasm examples/researcher-rust/target/wasm32-wasip1/release/wasmagenthq_researcher_starter.wasm
+          cp release/ts.wasm examples/researcher-ts/dist/researcher.wasm
+          spin registry push --from examples/researcher-rust "$base/researcher-rust:$tag" 2>&1 | tee "$RUNNER_TEMP/rust-push.log"
+          spin registry push --from examples/researcher-ts "$base/researcher-ts:$tag" 2>&1 | tee "$RUNNER_TEMP/ts-push.log"
+          helm push "release/wasmagenthq-$VERSION.tgz" "oci://ghcr.io/$owner/charts" 2>&1 | tee "$RUNNER_TEMP/chart-push.log"
+          rust_digest="$(digest "$RUNNER_TEMP/rust-push.log")"
+          ts_digest="$(digest "$RUNNER_TEMP/ts-push.log")"
+          chart_digest="$(digest "$RUNNER_TEMP/chart-push.log")"
+          python3 -B scripts/release-oci-pipeline.py --plan --version "$VERSION" \
+            --repository "$REPOSITORY" \
+            --controller-digest "$controller_digest" \
+            --rust-starter-digest "$rust_digest" \
+            --ts-starter-digest "$ts_digest" \
+            --wasm-worker-digest "$wasm_worker_digest" \
+            --chart-digest "$chart_digest" \
+            --out release/manifest.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: oci-release-manifest
+          path: release/manifest.json
+          if-no-files-found: error

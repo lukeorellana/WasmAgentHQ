@@ -1,0 +1,31 @@
+name: Isolated kind conformance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master snapshot
+        with:
+          toolchain: 1.89.0
+          targets: wasm32-wasip1
+      - name: Install Python dependencies
+        run: python3 -m pip install --disable-pip-version-check --requirement infra/requirements.txt
+      - name: Execute isolated conformance
+        run: python3 scripts/run-kind-cilium-conformance.py --execute --receipt-out /tmp/non-azure-conformance-receipt.json
+      - name: Upload receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kind-cilium-conformance-receipt
+          path: /tmp/non-azure-conformance-receipt.json
+          if-no-files-found: error
+      - name: Tear down isolated resources
+        if: always()
+        run: python3 scripts/run-kind-cilium-conformance.py --teardown

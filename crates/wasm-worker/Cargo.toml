@@ -1,0 +1,32 @@
+[package]
+name = "wasmagenthq-wasm-worker"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+name = "wasmagenthq_wasm_worker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wasmagenthq-wasm-worker"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["json", "http1", "tokio"] }
+http-body-util = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal"] }
+wasmagenthq-agent = { path = "../agent", default-features = false }
+wasmagenthq-protocol = { path = "../protocol" }
+wasmtime = { version = "36.0.24", default-features = false, features = ["async", "component-model", "cranelift", "pooling-allocator", "runtime", "std"] }
+wasmtime-wasi = "36.0.24"
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

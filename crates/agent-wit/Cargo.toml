@@ -1,0 +1,20 @@
+[workspace]
+members = [
+    ".",
+    "guests/normal-agent",
+    "guests/cpu-loop",
+    "guests/memory-bomb",
+    "guests/runtime-trap",
+    "guests/state-leak",
+    "guests/host-probe",
+]
+resolver = "2"
+
+[package]
+name = "wasmagenthq-agent-wit"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+wit-bindgen = { version = "0.42.1", default-features = false, features = ["macros", "realloc"] }

@@ -1,0 +1,24 @@
+spin_manifest_version = 2
+
+[application]
+name = "wasmagenthq-bounded-agent"
+version = "0.1.0"
+description = "Bounded coordinator, researcher, and capability-denial POC agent"
+
+[variables]
+gateway_url = { default = "http://capability-gateway.wasmagenthq.svc.cluster.local:8080" }
+
+[[trigger.http]]
+route = "/..."
+component = "bounded-agent"
+
+[component.bounded-agent]
+source = "../crates/agent/target/wasm32-wasip1/release/wasmagenthq_agent.wasm"
+allowed_outbound_hosts = ["{{ gateway_url }}"]
+
+[component.bounded-agent.variables]
+gateway_url = "{{ gateway_url }}"
+
+[component.bounded-agent.build]
+command = "cargo build --manifest-path crates/agent/Cargo.toml --target wasm32-wasip1 --release"
+workdir = ".."

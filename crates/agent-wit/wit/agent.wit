@@ -1,0 +1,37 @@
+package wasmagenthq:agent@0.1.0;
+
+interface types {
+    record core-request {
+        method: string,
+        path: string,
+        body: list<u8>,
+        authorization: option<string>,
+    }
+
+    record core-response {
+        status: u16,
+        body: list<u8>,
+    }
+
+    record gateway-response {
+        status: u16,
+        body: list<u8>,
+    }
+}
+
+interface gateway {
+    use types.{gateway-response};
+
+    post: func(
+        path: string,
+        capability-token: string,
+        body: list<u8>,
+    ) -> result<gateway-response, string>;
+}
+
+world shared-agent {
+    use types.{core-request, core-response};
+
+    import gateway;
+    export invoke: func(request: core-request) -> core-response;
+}

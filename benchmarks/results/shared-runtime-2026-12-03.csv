@@ -1,0 +1,27 @@
+backend,registered_agents,concurrency,workload,module_diversity,status,rss_bytes,per_agent_rss_bytes,p50_ms,p95_ms,p99_ms,throughput_rps,samples,errors,reason
+wasm_spin,1,4,isolated_kind_baseline,pod_per_agent,measured,11542528,11542528,2369.653528000015,2839.0202787500075,2906.454969350033,597.947187809,10,0,
+wasm_spin,10,4,isolated_kind_baseline,pod_per_agent,measured,115425280,11542528,2369.653528000015,2839.0202787500075,2906.454969350033,597.947187809,10,0,
+wasm_spin,100,10,isolated_kind_baseline,pod_per_agent,infeasible,,,,,,,,,"With fixed system pods (kube-system, Cilium, SpinKube, PostgreSQL, control-plane), 100 additional agent pods exceed the 110-pod default single-node kubelet ceiling."
+wasm_spin,1000,10,isolated_kind_baseline,pod_per_agent,infeasible,,,,,,,,,Single-node Kubernetes default pod ceiling (110 pods) blocks scheduling 1000 separate agent pods on one node.
+rust_container,1,4,isolated_kind_baseline,pod_per_agent,measured,1249280,1249280,1982.0449955000186,2735.5451430001385,2988.9962742001103,6249.826301596,10,0,
+rust_container,10,4,isolated_kind_baseline,pod_per_agent,measured,12492800,1249280,1982.0449955000186,2735.5451430001385,2988.9962742001103,6249.826301596,10,0,
+rust_container,100,10,isolated_kind_baseline,pod_per_agent,infeasible,,,,,,,,,"With fixed system pods (kube-system, Cilium, SpinKube, PostgreSQL, control-plane), 100 additional agent pods exceed the 110-pod default single-node kubelet ceiling."
+rust_container,1000,10,isolated_kind_baseline,pod_per_agent,infeasible,,,,,,,,,Single-node Kubernetes default pod ceiling (110 pods) blocks scheduling 1000 separate agent pods on one node.
+rust_shared,1,10,pure_runtime_0ms,identical_shared,measured,6135808,6135808.0,4.03,6.681,8.581,1626.55,60,0,
+rust_shared,10,10,pure_runtime_0ms,identical_shared,measured,6189056,618905.6,4.591,11.29,16.35,1091.76,60,0,
+rust_shared,100,10,pure_runtime_0ms,identical_shared,measured,6254592,62545.92,4.271,9.511,11.452,1563.01,60,0,
+rust_shared,1000,1,pure_runtime_0ms,identical_shared,measured,6647808,6647.81,0.94,1.962,2.092,930.61,60,0,
+rust_shared,1000,10,pure_runtime_0ms,identical_shared,measured,6758400,6758.4,4.18,8.594,11.225,1668.02,60,0,
+rust_shared,1000,50,pure_runtime_0ms,identical_shared,measured,6762496,6762.5,5.461,10.541,12.448,1092.19,60,0,
+rust_shared,1000,100,pure_runtime_0ms,identical_shared,measured,6762496,6762.5,5.702,10.366,11.479,954.96,60,0,
+rust_shared,1000,50,gateway_stub_0ms,identical_shared,measured,10301440,10301.44,23.147,2077.863,2083.669,28.1,60,0,
+wasm_shared,1,10,pure_runtime_0ms,identical_shared,measured,25804800,25804800.0,11.11,21.922,31.4,581.72,60,0,
+wasm_shared,10,10,pure_runtime_0ms,identical_shared,measured,28377088,2837708.8,13.559,39.311,43.7,504.21,60,0,
+wasm_shared,100,10,pure_runtime_0ms,identical_shared,measured,29908992,299089.92,10.689,28.703,35.853,710.18,60,0,
+wasm_shared,1000,1,pure_runtime_0ms,identical_shared,measured,30343168,30343.17,1.79,3.758,4.155,482.21,60,0,
+wasm_shared,1000,10,pure_runtime_0ms,identical_shared,measured,30412800,30412.8,8.204,14.567,17.262,1007.68,60,0,
+wasm_shared,1000,50,pure_runtime_0ms,identical_shared,measured,30412800,30412.8,6.615,11.752,14.38,1080.75,60,0,
+wasm_shared,1000,100,pure_runtime_0ms,identical_shared,measured,30429184,30429.18,5.877,15.132,17.544,864.44,60,0,
+wasm_shared,1000,50,gateway_stub_0ms,identical_shared,measured,33058816,33058.82,30.729,1329.035,2057.113,28.68,60,0,
+wasm_shared,100,50,gateway_stub_150ms,identical_shared,measured,32358400,323584.0,162.699,225.216,1219.978,46.88,60,0,
+rust_shared,100,50,gateway_stub_150ms,identical_shared,measured,11173888,111738.88,173.869,1194.857,1286.093,41.59,60,0,
