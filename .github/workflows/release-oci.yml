@@ -85,11 +85,21 @@ jobs:
           npm --prefix examples/researcher-ts ci --audit=false
           npm --prefix examples/researcher-ts audit --audit-level=high
       - name: Build controller, Wasm worker and Wasm starters
+        env:
+          REPO_SOURCE_URL: https://github.com/${{ github.repository }}
         run: |
           set -euo pipefail
-          docker build --file crates/control-plane/Dockerfile --tag wasmagenthq-controller:release .
+          docker build \
+            --file crates/control-plane/Dockerfile \
+            --label "org.opencontainers.image.source=$REPO_SOURCE_URL" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --tag wasmagenthq-controller:release .
           docker save wasmagenthq-controller:release --output release/controller.tar
-          docker build --file crates/wasm-worker/Dockerfile --tag wasmagenthq-wasm-worker:release .
+          docker build \
+            --file crates/wasm-worker/Dockerfile \
+            --label "org.opencontainers.image.source=$REPO_SOURCE_URL" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --tag wasmagenthq-wasm-worker:release .
           docker save wasmagenthq-wasm-worker:release --output release/wasm-worker.tar
           cargo build --locked --manifest-path examples/researcher-rust/Cargo.toml \
             --target wasm32-wasip1 --release
@@ -155,11 +165,12 @@ jobs:
             rm -rf -- "$registry_config"
           }
           trap cleanup EXIT
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
-          printf '%s' "$GHCR_TOKEN" | spin registry login ghcr.io --username "$ACTOR" --password-stdin
-          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          owner="${REPOSITORY:-}"
+          owner="${owner%%/*}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "${owner:-$ACTOR}" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | spin registry login ghcr.io --username "${owner:-$ACTOR}" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "${owner:-$ACTOR}" --password-stdin
           unset GHCR_TOKEN
-          owner="${REPOSITORY%%/*}"
           base="ghcr.io/$REPOSITORY"
           tag="${VERSION//+/_}"
           digest() {
