@@ -1,3 +1,5 @@
+![WasmAgentHQ — Lightweight, durable AI agent infrastructure for Kubernetes](docs/assets/wasmagenthq-banner.svg)
+
 # WasmAgentHQ
 
 **Lightweight, durable AI agent infrastructure for Kubernetes.**
@@ -15,6 +17,54 @@ remain subject to the applicable operational decisions.
 WasmAgentHQ addresses agent work lost on process failure and the risk of placing
 provider credentials in each worker. The control plane journals tasks in
 PostgreSQL and brokers explicit capabilities through a trusted gateway.
+
+## Getting Started (5 Minutes, Zero API Keys)
+
+Try WasmAgentHQ locally without a cloud account or paid LLM keys:
+
+### Option 1 — Run the Zero-Key Starter Agent Tests (Fastest)
+
+```sh
+git clone https://github.com/lukeorellana/WasmAgentHQ.git
+cd WasmAgentHQ
+npm --prefix examples/researcher-ts ci
+npm --prefix examples/researcher-ts run build
+npm --prefix examples/researcher-ts test
+```
+
+### Option 2 — Start the Shared Wasmtime Worker Locally
+
+Build the WebAssembly agent component and start the shared worker with bounded
+memory caching and Prometheus `/metrics`:
+
+```sh
+cargo build --locked --manifest-path crates/agent-wit/Cargo.toml -p wasmagenthq-wit-normal-agent --target wasm32-wasip2 --release
+cargo build --locked --manifest-path crates/wasm-worker/Cargo.toml --release
+
+WORKER_BIND_ADDR=127.0.0.1:8080 \
+WORKER_ADMIN_TOKEN=local-dev-admin \
+WORKER_CATALOG_DIR=crates/agent-wit/target/wasm32-wasip2/release \
+WORKER_MAX_CACHED_COMPONENTS=32 \
+WORKER_MAX_CACHE_BYTES=134217728 \
+GATEWAY_URL=http://127.0.0.1:8081 \
+  crates/wasm-worker/target/release/wasmagenthq-wasm-worker
+```
+
+Then check health and metrics in a second terminal:
+
+```sh
+curl -s http://127.0.0.1:8080/healthz
+curl -s http://127.0.0.1:8080/metrics
+```
+
+### Option 3 — Install on Kubernetes or Use the TypeScript SDK
+
+- **Full local & cluster walkthrough:** [Quickstart Guide](docs/quickstart.md)
+- **Kubernetes Helm install:** [Portable Kubernetes Installation](docs/portable-kubernetes-installation.md) and [OCI Release & Helm Install](docs/oci-release-and-install.md)
+- **TypeScript client (`@wasmagenthq/client`):** [SDK Guide](packages/client/README.md)
+- **Hardware sizing & 15-minute benchmarks:** [Sizing Guide](docs/sizing-guide.md) and [Benchmark Results](docs/benchmarks.md)
+
+---
 
 Read the [threat model](docs/threat-model.md), [API and protocol](docs/api-and-protocol.md),
 [troubleshooting and recovery](docs/troubleshooting-and-recovery.md),
