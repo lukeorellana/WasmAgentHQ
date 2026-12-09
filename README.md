@@ -57,10 +57,12 @@ curl -s http://127.0.0.1:8080/healthz
 curl -s http://127.0.0.1:8080/metrics
 ```
 
-### Option 3 — Install on Kubernetes or Use the TypeScript SDK
+### Option 3 — Install on a Blank Kubernetes Cluster (Helm + `ghcr.io` v0.1.0)
 
-- **Full local & cluster walkthrough:** [Quickstart Guide](docs/quickstart.md)
-- **Kubernetes Helm install:** [Portable Kubernetes Installation](docs/portable-kubernetes-installation.md) and [OCI Release & Helm Install](docs/oci-release-and-install.md)
+Go from a blank Kubernetes cluster to a running control plane, PostgreSQL 17 journal, and your first durable `WasmAgent` task using the published `v0.1.0` Helm chart and `ghcr.io` images:
+
+- **Step-by-step blank-cluster guide:** [From a Blank Kubernetes Cluster to Running WasmAgentHQ](docs/quickstart.md#from-a-blank-kubernetes-cluster-to-running-wasmagenthq)
+- **Helm upgrades & PVC retention:** [OCI Release & Helm Install](docs/oci-release-and-install.md)
 - **TypeScript client (`@wasmagenthq/client`):** [SDK Guide](packages/client/README.md)
 - **Hardware sizing & 15-minute benchmarks:** [Sizing Guide](docs/sizing-guide.md) and [Benchmark Results](docs/benchmarks.md)
 
