@@ -1,4 +1,135 @@
-# Researcher quickstart
+# Quickstart
+
+Choose your path:
+- **[From a Blank Kubernetes Cluster to Running WasmAgentHQ](#from-a-blank-kubernetes-cluster-to-running-wasmagenthq)** — Install the published `v0.1.0` Helm chart, PostgreSQL journal, control plane, and a Wasm agent on any Kubernetes cluster (`kind`, `k3s`, `EKS`, `GKE`, `AKS`, or bare metal).
+- **[Shared Wasmtime Worker (Local)](#shared-wasmtime-worker-quickstart-local)** — Run the lightweight shared Wasmtime worker on your laptop with zero cloud accounts.
+- **[Local Zero-Key Starter Demos](#local-zero-key-demos)** — Run the Rust and TypeScript starter agents locally with deterministic fixtures.
+
+---
+
+## From a Blank Kubernetes Cluster to Running WasmAgentHQ
+
+Follow these steps to go from a blank Kubernetes cluster (Kubernetes `>= 1.29`, `containerd`, a default `StorageClass`, and a CNI that enforces `NetworkPolicy` such as Cilium or Calico) to a running WasmAgentHQ installation using the published `v0.1.0` `ghcr.io` artifacts.
+
+> **Prerequisites on your workstation:** `kubectl`, `helm` (`>= 3.14`), and `openssl`.
+
+### Step 1 — Create the Namespace and Secrets
+
+Generate random secrets for PostgreSQL and the control plane's task tokens, then store them in `wasmagenthq-secrets`:
+
+```sh
+kubectl create namespace wasmagenthq-system
+
+PG_PASS="$(openssl rand -hex 32)"
+TOKEN_SECRET="$(openssl rand -hex 32)"
+APP_TOKEN="$(openssl rand -hex 24)"
+
+kubectl -n wasmagenthq-system create secret generic wasmagenthq-secrets \
+  --from-literal=postgres-password="$PG_PASS" \
+  --from-literal=task-token-secret="$TOKEN_SECRET" \
+  --from-literal=database-url="postgresql://wasmagenthq:${PG_PASS}@wasmagenthq-wasmagenthq-postgresql:5432/wasmagenthq" \
+  --from-literal=app-api-callers-json="[{\"appId\":\"quickstart\",\"allowedAgents\":[\"researcher\",\"coordinator\"],\"currentToken\":\"${APP_TOKEN}\"}]"
+```
+
+### Step 2 — Discover Your Cluster's API Server CIDR and Storage Class
+
+WasmAgentHQ installs strict Kubernetes `NetworkPolicy` rules by default. Read your cluster's API server endpoint IP and default `StorageClass` so the controller can reach the Kubernetes API and PostgreSQL can claim durable storage:
+
+```sh
+API_IP="$(kubectl -n default get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}')"
+API_PORT="$(kubectl -n default get endpoints kubernetes -o jsonpath='{.subsets[0].ports[0].port}')"
+STORAGE_CLASS="$(kubectl get storageclass -o jsonpath='{.items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")].metadata.name}')"
+
+echo "API=${API_IP}:${API_PORT}  StorageClass=${STORAGE_CLASS}"
+```
+
+### Step 3 — Install WasmAgentHQ `v0.1.0` with Helm
+
+Install the published `v0.1.0` Helm chart and digest-pinned controller image directly from `ghcr.io` (no local Docker build required):
+
+```sh
+helm upgrade --install wasmagenthq \
+  oci://ghcr.io/lukeorellana/charts/wasmagenthq \
+  --version 0.1.0 \
+  --namespace wasmagenthq-system \
+  --set-string controller.image.repository=ghcr.io/lukeorellana/wasmagenthq/controller \
+  --set-string controller.image.digest=sha256:9df06e597c4d3895e8ba7f6dd8b8ab0b262f20a54806c4256161e1ef73fea667 \
+  --set-json 'imagePullSecrets=[]' \
+  --set-string "postgresql.storageClassName=${STORAGE_CLASS}" \
+  --set appApi.enabled=true \
+  --set-string appApi.allowedNamespace=wasmagenthq-system \
+  --set-json "networkPolicy.kubernetesApiCidrs=[\"${API_IP}/32\"]" \
+  --set-json "networkPolicy.kubernetesApiPorts=[${API_PORT}]" \
+  --wait --timeout 5m
+```
+
+Verify that both the control plane and PostgreSQL 17 are `Running`:
+
+```sh
+kubectl -n wasmagenthq-system get pods
+```
+
+### Step 4 — Deploy the Shared Wasmtime Worker (Fastest) or SpinKube
+
+Choose how you want to execute WebAssembly agents on your cluster:
+
+- **Option A — Shared Wasmtime Worker (works on any Kubernetes node, no node-level shim install needed):**
+  Deploy the published `v0.1.0` shared Wasmtime worker (`ghcr.io/lukeorellana/wasmagenthq/wasm-worker@sha256:bea11f866ed45ef0731f2ebb1377ed813c578b84d223c0576d5a0ba2bbac6e46`). See `scripts/run-k8s-small-node-validation.py` for the complete `Deployment` + `Service` manifest.
+- **Option B — SpinKube (`wasmtime-spin-v2` RuntimeClass):**
+  If you want SpinKube to schedule each `WasmAgent` as a `SpinApp`, run the pinned bootstrap script on your target node:
+
+  ```sh
+  NODE_NAME="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+  SPIN_EXECUTOR_NAMESPACE=wasmagenthq-system scripts/bootstrap-spinkube.sh "$NODE_NAME"
+  kubectl get runtimeclass wasmtime-spin-v2
+  ```
+
+### Step 5 — Register a `WasmAgent` and Submit Your First Durable Task
+
+Apply a `WasmAgent` custom resource using the published `v0.1.0` Rust Researcher Wasm artifact:
+
+```sh
+kubectl -n wasmagenthq-system apply -f - <<'EOF'
+apiVersion: agents.wasmagenthq.io/v1alpha1
+kind: WasmAgent
+metadata:
+  name: researcher
+spec:
+  image: ghcr.io/lukeorellana/wasmagenthq/researcher-rust@sha256:d3c48d44844e6eef65677c51b1d4fa791e0e925e65a305114634360e7f5ea3c8
+  serviceName: researcher
+  capabilities: []
+  limits:
+    maxDurationSeconds: 120
+    maxChildTasks: 0
+    maxModelTokens: 0
+EOF
+```
+
+Port-forward the Application API and submit a durable task:
+
+```sh
+kubectl -n wasmagenthq-system port-forward svc/wasmagenthq-wasmagenthq-controller 8090:8090 &
+
+curl -sS -X POST http://127.0.0.1:8090/v1/tasks \
+  -H "Authorization: Bearer ${APP_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: first-task-001" \
+  -d '{"agent":"researcher","input":{"question":"Explain durable WebAssembly agents."}}'
+```
+
+You can inspect task state anytime with `GET /v1/tasks/{taskId}`, pause for human approval via `POST /v1/tasks/{taskId}/transition`, or connect from TypeScript using [`@wasmagenthq/client`](../packages/client/README.md).
+
+### Step 6 — Safe Uninstall (Preserves PostgreSQL History)
+
+```sh
+helm uninstall wasmagenthq -n wasmagenthq-system
+```
+
+By default, the PostgreSQL PVC is retained so your Execution Journal history survives uninstalls. See [OCI release and installation](oci-release-and-install.md) for reinstall and upgrade instructions, and [Portable Kubernetes installation](portable-kubernetes-installation.md) for isolated `kind` + Cilium conformance testing.
+
+---
+
+## Local Researcher Starters & Zero-Key Demos
 
 The local Rust and TypeScript starter components implement the existing
 `Invocation` / `InvocationOutcome` HTTP contract. They call the private

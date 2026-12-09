@@ -18,11 +18,22 @@ WasmAgentHQ addresses agent work lost on process failure and the risk of placing
 provider credentials in each worker. The control plane journals tasks in
 PostgreSQL and brokers explicit capabilities through a trusted gateway.
 
-## Getting Started (5 Minutes, Zero API Keys)
+## Getting Started
 
-Try WasmAgentHQ locally without a cloud account or paid LLM keys:
+Choose how you want to run WasmAgentHQ:
 
-### Option 1 — Run the Zero-Key Starter Agent Tests (Fastest)
+### Option 1 — Install on a Blank Kubernetes Cluster (Helm + `ghcr.io` v0.1.0)
+
+Go from a blank Kubernetes cluster (`>= 1.29`, `containerd`, default `StorageClass`, and Cilium/Calico) to a running control plane, PostgreSQL 17 journal, and your first durable `WasmAgent` task using the published `v0.1.0` Helm chart and `ghcr.io` images:
+
+- **Full copy-paste blank-cluster guide:** [From a Blank Kubernetes Cluster to Running WasmAgentHQ](docs/quickstart.md#from-a-blank-kubernetes-cluster-to-running-wasmagenthq)
+- **Helm upgrades & PVC retention:** [OCI Release & Helm Install](docs/oci-release-and-install.md)
+- **TypeScript client (`@wasmagenthq/client`):** [SDK Guide](packages/client/README.md)
+- **Hardware sizing & 15-minute benchmarks:** [Sizing Guide](docs/sizing-guide.md) and [Benchmark Results](docs/benchmarks.md)
+
+### Option 2 — Run the Zero-Key Starter Agent Tests (Local, Fastest)
+
+Try the starter agents on your laptop without a cluster or paid LLM keys:
 
 ```sh
 git clone https://github.com/lukeorellana/WasmAgentHQ.git
@@ -32,7 +43,7 @@ npm --prefix examples/researcher-ts run build
 npm --prefix examples/researcher-ts test
 ```
 
-### Option 2 — Start the Shared Wasmtime Worker Locally
+### Option 3 — Start the Shared Wasmtime Worker Locally
 
 Build the WebAssembly agent component and start the shared worker with bounded
 memory caching and Prometheus `/metrics`:
@@ -56,13 +67,6 @@ Then check health and metrics in a second terminal:
 curl -s http://127.0.0.1:8080/healthz
 curl -s http://127.0.0.1:8080/metrics
 ```
-
-### Option 3 — Install on Kubernetes or Use the TypeScript SDK
-
-- **Full local & cluster walkthrough:** [Quickstart Guide](docs/quickstart.md)
-- **Kubernetes Helm install:** [Portable Kubernetes Installation](docs/portable-kubernetes-installation.md) and [OCI Release & Helm Install](docs/oci-release-and-install.md)
-- **TypeScript client (`@wasmagenthq/client`):** [SDK Guide](packages/client/README.md)
-- **Hardware sizing & 15-minute benchmarks:** [Sizing Guide](docs/sizing-guide.md) and [Benchmark Results](docs/benchmarks.md)
 
 ---
 
