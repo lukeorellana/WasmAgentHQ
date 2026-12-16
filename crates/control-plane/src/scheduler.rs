@@ -9,15 +9,250 @@ use futures::StreamExt;
 use kube::api::{ApiResource, DynamicObject, GroupVersionKind};
 use kube::{Api, Client, ResourceExt};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-pub use wasmagenthq_protocol::{Checkpoint, Delegation, Invocation, InvocationOutcome};
+pub use wasmagenthq_protocol::{
+    Checkpoint, Delegation, Invocation, InvocationOutcome, WorkloadClass,
+};
 
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 const LEASE_DURATION: std::time::Duration = std::time::Duration::from_secs(30);
 const MAX_AGENT_RESPONSE_BYTES: usize = 65_536;
 const MAX_CHECKPOINT_STATE_BYTES: usize = 16_384;
 const MAX_RESULT_PAYLOAD_BYTES: usize = 32_768;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SchedulerConfig {
+    pub total_capacity: usize,
+    pub foreground_reserved_capacity: usize,
+    pub per_tenant_concurrency_limit: usize,
+    pub per_tenant_foreground_limit: usize,
+    pub foreground_queue_limit: usize,
+    pub background_queue_limit: usize,
+}
+
+impl SchedulerConfig {
+    pub fn for_one_node() -> Self {
+        Self::default()
+    }
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            total_capacity: 300,
+            foreground_reserved_capacity: 60,
+            per_tenant_concurrency_limit: 30,
+            per_tenant_foreground_limit: 30,
+            foreground_queue_limit: 300,
+            background_queue_limit: 3000,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionError {
+    CapacityExceeded,
+    TenantLimitExceeded,
+    ForegroundPressure,
+    QueueFull,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledTask<T> {
+    pub workload_class: WorkloadClass,
+    pub tenant_id: String,
+    pub payload: T,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SchedulerSnapshot {
+    pub foreground_queued: usize,
+    pub background_queued: usize,
+    pub foreground_active: usize,
+    pub background_active: usize,
+}
+
+#[derive(Debug)]
+pub struct WorkloadQueue<T> {
+    config: SchedulerConfig,
+    foreground: VecDeque<ScheduledTask<T>>,
+    background: VecDeque<ScheduledTask<T>>,
+    tenant_active: HashMap<String, usize>,
+    tenant_foreground_active: HashMap<String, usize>,
+    foreground_active: usize,
+    background_active: usize,
+}
+
+impl<T> WorkloadQueue<T> {
+    pub fn new(config: SchedulerConfig) -> Self {
+        assert!(config.total_capacity >= config.foreground_reserved_capacity);
+        assert!(config.foreground_reserved_capacity > 0);
+        assert!(config.per_tenant_foreground_limit <= config.per_tenant_concurrency_limit);
+        Self {
+            config,
+            foreground: VecDeque::new(),
+            background: VecDeque::new(),
+            tenant_active: HashMap::new(),
+            tenant_foreground_active: HashMap::new(),
+            foreground_active: 0,
+            background_active: 0,
+        }
+    }
+
+    pub fn config(&self) -> SchedulerConfig {
+        self.config
+    }
+
+    pub fn snapshot(&self) -> SchedulerSnapshot {
+        SchedulerSnapshot {
+            foreground_queued: self.foreground.len(),
+            background_queued: self.background.len(),
+            foreground_active: self.foreground_active,
+            background_active: self.background_active,
+        }
+    }
+
+    fn tenant_active(&self, tenant_id: &str) -> usize {
+        self.tenant_active
+            .get(tenant_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn tenant_foreground_active(&self, tenant_id: &str) -> usize {
+        self.tenant_foreground_active
+            .get(tenant_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn enqueue(
+        &mut self,
+        workload_class: WorkloadClass,
+        tenant_id: impl Into<String>,
+        payload: T,
+    ) -> Result<(), AdmissionError> {
+        let tenant_id = tenant_id.into();
+        let tenant_active = self.tenant_active(&tenant_id);
+        if tenant_active >= self.config.per_tenant_concurrency_limit {
+            return Err(AdmissionError::TenantLimitExceeded);
+        }
+
+        let active_total = self.foreground_active + self.background_active;
+        if active_total >= self.config.total_capacity {
+            return Err(AdmissionError::CapacityExceeded);
+        }
+
+        match workload_class {
+            WorkloadClass::Foreground => {
+                if self.tenant_foreground_active(&tenant_id)
+                    >= self.config.per_tenant_foreground_limit
+                {
+                    return Err(AdmissionError::TenantLimitExceeded);
+                }
+                if self.foreground.len() >= self.config.foreground_queue_limit {
+                    return Err(AdmissionError::QueueFull);
+                }
+                self.foreground.push_back(ScheduledTask {
+                    workload_class,
+                    tenant_id,
+                    payload,
+                });
+            }
+            WorkloadClass::Background => {
+                if !self.foreground.is_empty()
+                    || self.foreground_active >= self.config.foreground_reserved_capacity
+                {
+                    return Err(AdmissionError::ForegroundPressure);
+                }
+                let background_capacity =
+                    self.config.total_capacity - self.config.foreground_reserved_capacity;
+                if self.background_active >= background_capacity {
+                    return Err(AdmissionError::CapacityExceeded);
+                }
+                if self.background.len() >= self.config.background_queue_limit {
+                    return Err(AdmissionError::QueueFull);
+                }
+                self.background.push_back(ScheduledTask {
+                    workload_class,
+                    tenant_id,
+                    payload,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn dequeue(&mut self) -> Option<ScheduledTask<T>> {
+        if let Some(task) = self.foreground.pop_front() {
+            let tenant = task.tenant_id.as_str();
+            if self.tenant_active(tenant) >= self.config.per_tenant_concurrency_limit
+                || self.tenant_foreground_active(tenant)
+                    >= self.config.per_tenant_foreground_limit
+                || self.foreground_active >= self.config.foreground_reserved_capacity
+                    && self.foreground_active + self.background_active
+                        >= self.config.total_capacity
+            {
+                self.foreground.push_front(task);
+                return None;
+            }
+            self.foreground_active += 1;
+            *self.tenant_active.entry(task.tenant_id.clone()).or_default() += 1;
+            *self
+                .tenant_foreground_active
+                .entry(task.tenant_id.clone())
+                .or_default() += 1;
+            return Some(task);
+        }
+
+        let background_capacity =
+            self.config.total_capacity - self.config.foreground_reserved_capacity;
+        if self.background_active >= background_capacity {
+            return None;
+        }
+        if self.foreground_active >= self.config.foreground_reserved_capacity
+            || self.foreground_active + self.background_active >= self.config.total_capacity
+        {
+            return None;
+        }
+        let task = self.background.pop_front()?;
+        let tenant = task.tenant_id.as_str();
+        if self.tenant_active(tenant) >= self.config.per_tenant_concurrency_limit {
+            self.background.push_front(task);
+            return None;
+        }
+        self.background_active += 1;
+        *self.tenant_active.entry(task.tenant_id.clone()).or_default() += 1;
+        Some(task)
+    }
+
+    pub fn complete(&mut self, task: &ScheduledTask<T>) {
+        match task.workload_class {
+            WorkloadClass::Foreground => {
+                self.foreground_active = self.foreground_active.saturating_sub(1);
+                if let Some(active) = self.tenant_foreground_active.get_mut(&task.tenant_id) {
+                    *active = active.saturating_sub(1);
+                    if *active == 0 {
+                        self.tenant_foreground_active.remove(&task.tenant_id);
+                    }
+                }
+            }
+            WorkloadClass::Background => {
+                self.background_active = self.background_active.saturating_sub(1);
+            }
+        }
+        if let Some(active) = self.tenant_active.get_mut(&task.tenant_id) {
+            *active = active.saturating_sub(1);
+            if *active == 0 {
+                self.tenant_active.remove(&task.tenant_id);
+            }
+        }
+    }
+}
+
+pub type PriorityTaskQueue<T> = WorkloadQueue<T>;
 
 fn validate_outcome(invocation: &Invocation, outcome: &InvocationOutcome) -> anyhow::Result<()> {
     let checkpoint = match outcome {
@@ -194,6 +429,7 @@ pub fn delegated_child_policy(
 pub struct AgentHttpClient {
     client: reqwest::Client,
     concurrency: Arc<Semaphore>,
+    foreground_concurrency: Arc<Semaphore>,
 }
 
 pub struct DispatchPermit {
@@ -203,9 +439,18 @@ pub struct DispatchPermit {
 
 impl AgentHttpClient {
     pub fn new(client: reqwest::Client) -> Self {
+        Self::new_with_concurrency(client, 1, 1)
+    }
+
+    pub fn new_with_concurrency(
+        client: reqwest::Client,
+        background_capacity: usize,
+        foreground_capacity: usize,
+    ) -> Self {
         Self {
             client,
-            concurrency: Arc::new(Semaphore::new(1)),
+            concurrency: Arc::new(Semaphore::new(background_capacity.max(1))),
+            foreground_concurrency: Arc::new(Semaphore::new(foreground_capacity.max(1))),
         }
     }
 
@@ -234,6 +479,36 @@ impl AgentHttpClient {
                 .context("dispatch concurrency semaphore closed")?,
             semaphore: self.concurrency.clone(),
         })
+    }
+
+    pub async fn acquire_dispatch_for(
+        &self,
+        workload_class: WorkloadClass,
+    ) -> anyhow::Result<DispatchPermit> {
+        match workload_class {
+            WorkloadClass::Foreground => Ok(DispatchPermit {
+                _permit: self
+                    .foreground_concurrency
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .context("foreground dispatch concurrency semaphore closed")?,
+                semaphore: self.foreground_concurrency.clone(),
+            }),
+            WorkloadClass::Background => self.acquire_dispatch().await,
+        }
+    }
+
+    pub async fn invoke_url_for<U: reqwest::IntoUrl>(
+        &self,
+        workload_class: WorkloadClass,
+        url: U,
+        invocation: &Invocation,
+        task_token: &str,
+    ) -> anyhow::Result<InvocationOutcome> {
+        let permit = self.acquire_dispatch_for(workload_class).await?;
+        self.invoke_url_with_permit(&permit, url, invocation, task_token)
+            .await
     }
 
     pub async fn invoke_with_permit(
@@ -649,5 +924,91 @@ impl Worker {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+
+    fn small_config() -> SchedulerConfig {
+        SchedulerConfig {
+            total_capacity: 4,
+            foreground_reserved_capacity: 2,
+            per_tenant_concurrency_limit: 2,
+            per_tenant_foreground_limit: 1,
+            foreground_queue_limit: 8,
+            background_queue_limit: 2,
+        }
+    }
+
+    #[test]
+    fn foreground_is_never_starved_by_a_saturated_background_queue() {
+        let mut queue = WorkloadQueue::new(small_config());
+
+        for i in 0..2 {
+            queue
+                .enqueue(WorkloadClass::Background, "tenant-a", i)
+                .unwrap();
+        }
+        assert_eq!(
+            queue
+                .enqueue(WorkloadClass::Background, "tenant-b", 2)
+                .unwrap_err(),
+            AdmissionError::QueueFull
+        );
+
+        queue
+            .enqueue(WorkloadClass::Foreground, "tenant-b", 99)
+            .unwrap();
+        assert_eq!(
+            queue.dequeue().unwrap(),
+            ScheduledTask {
+                workload_class: WorkloadClass::Foreground,
+                tenant_id: "tenant-b".into(),
+                payload: 99,
+            }
+        );
+    }
+
+    #[test]
+    fn background_admission_is_bounded_during_foreground_pressure() {
+        let mut queue = WorkloadQueue::new(small_config());
+        queue
+            .enqueue(WorkloadClass::Foreground, "tenant-a", "turn")
+            .unwrap();
+
+        assert_eq!(
+            queue
+                .enqueue(WorkloadClass::Background, "tenant-b", "eval")
+                .unwrap_err(),
+            AdmissionError::ForegroundPressure
+        );
+    }
+
+    #[test]
+    fn per_tenant_concurrency_cap_releases_with_completion() {
+        let mut queue = WorkloadQueue::new(small_config());
+        queue
+            .enqueue(WorkloadClass::Foreground, "tenant-a", "turn-1")
+            .unwrap();
+        let first = queue.dequeue().unwrap();
+
+        assert_eq!(
+            queue
+                .enqueue(WorkloadClass::Foreground, "tenant-a", "turn-2")
+                .unwrap_err(),
+            AdmissionError::TenantLimitExceeded
+        );
+
+        queue.complete(&first);
+        queue
+            .enqueue(WorkloadClass::Foreground, "tenant-a", "turn-2")
+            .unwrap();
+    }
+
+    #[test]
+    fn workload_class_defaults_to_background_for_backwards_compatibility() {
+        assert_eq!(WorkloadClass::default(), WorkloadClass::Background);
     }
 }

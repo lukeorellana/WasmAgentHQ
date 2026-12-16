@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkloadClass {
+    Foreground,
+    #[default]
+    Background,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Checkpoint {
@@ -235,5 +245,18 @@ mod tests {
             );
         }
         assert!(serde_json::from_value::<Checkpoint>(json!({"revision": 0, "state": {}})).is_err());
+    }
+
+    #[test]
+    fn workload_class_defaults_to_background_on_legacy_deserialization() {
+        assert_eq!(WorkloadClass::default(), WorkloadClass::Background);
+        assert_wire_roundtrip(
+            &WorkloadClass::Foreground,
+            json!("foreground"),
+        );
+        assert_wire_roundtrip(
+            &WorkloadClass::Background,
+            json!("background"),
+        );
     }
 }

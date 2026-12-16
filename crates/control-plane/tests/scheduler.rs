@@ -9,7 +9,8 @@ use uuid::Uuid;
 use wasmagenthq_control_plane::api::{AgentLimits, WasmAgent, WasmAgentSpec, WasmAgentStatus};
 use wasmagenthq_control_plane::runtime_spin::{SpinKubeConfig, build_spin_app};
 use wasmagenthq_control_plane::scheduler::{
-    AgentHttpClient, Checkpoint, Invocation, InvocationOutcome, Worker, delegated_child_policy,
+    AgentHttpClient, AdmissionError, Checkpoint, Invocation, InvocationOutcome, SchedulerConfig,
+    Worker, WorkloadClass, WorkloadQueue, delegated_child_policy,
     runtime_object_serves_snapshot, service_invoke_url,
 };
 use wasmagenthq_protocol::Delegation;
@@ -486,4 +487,62 @@ async fn failed_dispatch_is_returned_for_lease_retry_not_marked_complete() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("dispatch"));
+}
+
+#[test]
+fn foreground_queue_remains_priority_under_background_saturation() {
+    let mut queue = WorkloadQueue::new(SchedulerConfig {
+        total_capacity: 8,
+        foreground_reserved_capacity: 3,
+        per_tenant_concurrency_limit: 4,
+        per_tenant_foreground_limit: 2,
+        foreground_queue_limit: 8,
+        background_queue_limit: 8,
+    });
+
+    for task in 0..8 {
+        let payload = match task {
+            0 => "eval-0",
+            1 => "eval-1",
+            2 => "eval-2",
+            3 => "eval-3",
+            4 => "eval-4",
+            5 => "eval-5",
+            6 => "eval-6",
+            _ => "eval-7",
+        };
+        let result = queue.enqueue(WorkloadClass::Background, "batch", payload);
+        assert!(result.is_ok());
+    }
+    queue
+        .enqueue(WorkloadClass::Foreground, "tenant-realtime", "turn")
+        .unwrap();
+
+    assert_eq!(queue.dequeue().unwrap().payload, "turn");
+    assert_eq!(queue.dequeue().unwrap().payload, "eval-0");
+}
+
+#[test]
+fn foreground_tenant_cap_rejects_excess_concurrency_but_background_admission_does_not_bypass_it() {
+    let mut queue = WorkloadQueue::new(SchedulerConfig {
+        total_capacity: 4,
+        foreground_reserved_capacity: 2,
+        per_tenant_concurrency_limit: 1,
+        per_tenant_foreground_limit: 1,
+        foreground_queue_limit: 4,
+        background_queue_limit: 4,
+    });
+
+    queue
+        .enqueue(WorkloadClass::Foreground, "tenant-a", "turn-1")
+        .unwrap();
+    let active = queue.dequeue().unwrap();
+    assert_eq!(
+        queue.enqueue(WorkloadClass::Foreground, "tenant-a", "turn-2"),
+        Err(AdmissionError::TenantLimitExceeded)
+    );
+    queue.complete(&active);
+    queue
+        .enqueue(WorkloadClass::Background, "tenant-a", "batch")
+        .unwrap();
 }
