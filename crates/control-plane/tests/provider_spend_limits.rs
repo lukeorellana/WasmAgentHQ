@@ -508,10 +508,12 @@ async fn online_index_build_does_not_block_journal_writes() {
     let mut migration_connection = pool.acquire().await.unwrap();
     tokio::time::timeout(StdDuration::from_secs(60), async {
         loop {
-            let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(72945308140116)")
-                .fetch_one(&mut *migration_connection)
-                .await
-                .unwrap();
+            let locked: bool = sqlx::query_scalar(
+                "SELECT pg_try_advisory_lock(hashtext(current_schema()), 729453081)",
+            )
+            .fetch_one(&mut *migration_connection)
+            .await
+            .unwrap();
             if locked {
                 break;
             }
@@ -522,7 +524,7 @@ async fn online_index_build_does_not_block_journal_writes() {
     .await
     .unwrap();
     base.run_direct(&mut *migration_connection).await.unwrap();
-    sqlx::query("SELECT pg_advisory_unlock(72945308140116)")
+    sqlx::query("SELECT pg_advisory_unlock(hashtext(current_schema()), 729453081)")
         .execute(&mut *migration_connection)
         .await
         .unwrap();
