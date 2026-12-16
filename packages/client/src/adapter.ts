@@ -1,11 +1,7 @@
 /**
- * Runtime-independent adapter boundary (`RuntimeBackendAdapter`) for CallAgent
- * and other consumers, plus the concrete `WasmAgentHQAdapter` backed by
+ * Runtime-independent adapter boundary (`RuntimeBackendAdapter`) for downstream
+ * application hosts, plus the concrete `WasmAgentHQAdapter` backed by
  * `WasmAgentHQClient`.
- *
- * Additional competitor backends (Golem, wasmCloud, Rivet AgentOS) remain
- * intentionally deferred behind this seam until a concrete CallAgent need
- * justifies them.
  */
 import type { WasmAgentHQClient } from "./client.js";
 import type {

@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   WasmAgentHQClient, WasmAgentHQAdapter, WasmAgentHQError, UnauthorizedError, ForbiddenAgentError,
   NotFoundError, ConflictError, PayloadTooLargeError, QuotaExceededError,
-  TaskTimeoutError, RedirectRefusedError, ResponseTooLargeError,
+  TaskTimeoutError, RedirectRefusedError, ResponseTooLargeError, createServiceAccountTokenProvider,
+  validateBearerToken,
 } from "../dist/index.js";
 
 const json = (value, status = 200, headers = {}) =>
@@ -37,8 +40,16 @@ test("methods use the API paths, shapes, credentials and idempotency keys", asyn
   assert.equal(calls[3].init.headers.get("idempotency-key"), "option-key");
   assert.equal(calls[0].init.headers.get("authorization"), "Bearer secret");
   assert.equal(calls[6].init.method, "POST");
-  assert.equal(JSON.parse(calls[6].init.body).action, "complete");
+  const transitionBody = JSON.parse(calls[6].init.body);
+  assert.equal(transitionBody.action, "complete");
+  assert.equal(transitionBody.idempotencyKey, "transition");
+  assert.equal(transitionBody.expectedAttempt, 1);
+  assert.equal(transitionBody.expectedCheckpointVersion, 0);
   assert.throws(() => api.createTask({ agent: "a", input: {}, idempotencyKey: "one" }, { idempotencyKey: "two" }), TypeError);
+  assert.throws(() => api.createTask({ agent: "a", input: {}, idempotencyKey: "bad\nkey" }), TypeError);
+  assert.throws(() => api.transitionTask("id", {
+    action: "complete", idempotencyKey: "transition", expectedAttempt: 0, expectedCheckpointVersion: 0, result: 42,
+  }), TypeError);
 });
 
 test("async token provider is called per request without exposing errors", async () => {
@@ -55,6 +66,75 @@ test("async token provider is called per request without exposing errors", async
   await assert.rejects(broken.listAgents(), error => error instanceof WasmAgentHQError && !error.stack.includes("secret-token"));
   const failedFetch = client(async () => { throw Error("secret-token"); });
   await assert.rejects(failedFetch.listAgents(), error => !error.stack.includes("secret-token"));
+});
+
+test("service-account projected token file rotates across consecutive requests", async () => {
+  const directory = await mkdtemp(join(process.cwd(), "test", "token-rotation-"));
+  const tokenFile = join(directory, "token");
+  try {
+    await writeFile(tokenFile, "service-token-one");
+    const getToken = createServiceAccountTokenProvider(tokenFile);
+    const tokens = [];
+    const api = new WasmAgentHQClient({
+      baseUrl: "https://api.example.test",
+      getToken,
+      fetch: async (_url, init) => {
+        tokens.push(init.headers.get("authorization"));
+        return json({ agents: [] });
+      },
+    });
+    await api.listAgents();
+    await writeFile(tokenFile, "service-token-two\n");
+    await api.listAgents();
+    assert.deepEqual(tokens, ["Bearer service-token-one", "Bearer service-token-two"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("invalid static and provider bearer tokens fail closed", async () => {
+  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token", "valid\n"]) {
+    assert.throws(() => new WasmAgentHQClient({ baseUrl: "https://api.example.test", token }), TypeError);
+  }
+  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token", "valid\n"]) {
+    let fetched = false;
+    const api = new WasmAgentHQClient({
+      baseUrl: "https://api.example.test",
+      getToken: async () => token,
+      fetch: async () => { fetched = true; return json({ agents: [] }); },
+    });
+    await assert.rejects(api.listAgents(), WasmAgentHQError);
+    assert.equal(fetched, false);
+  }
+
+  const directory = await mkdtemp(join(process.cwd(), "test", "invalid-token-"));
+  const tokenFile = join(directory, "token");
+  try {
+    await writeFile(tokenFile, "valid token");
+    await assert.rejects(createServiceAccountTokenProvider(tokenFile)(), WasmAgentHQError);
+    await writeFile(tokenFile, "");
+    await assert.rejects(createServiceAccountTokenProvider(tokenFile)(), WasmAgentHQError);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("bearer validation is runtime-neutral and Node provider has a separate entry point", async () => {
+  assert.equal(validateBearerToken("valid-token"), "valid-token");
+  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token", "valid\n"]) {
+    assert.throws(() => validateBearerToken(token), TypeError);
+  }
+
+  const nodeEntry = await import("../dist/node.js");
+  assert.equal(typeof nodeEntry.createServiceAccountTokenProvider, "function");
+  const directory = await mkdtemp(join(process.cwd(), "test", "node-entry-"));
+  const tokenFile = join(directory, "token");
+  try {
+    await writeFile(tokenFile, "node-entry-token\n");
+    assert.equal(await nodeEntry.createServiceAccountTokenProvider(tokenFile)(), "node-entry-token");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("default fetch uses the global receiver", async () => {
@@ -132,6 +212,39 @@ test("typed status mapping", async () => {
   }
 });
 
+test("409 responses expose bounded API error codes without reading stalled or oversized bodies", async () => {
+  const coded = client(async () => json({ error: "stale_attempt" }, 409));
+  await assert.rejects(coded.listAgents(), error =>
+    error instanceof ConflictError && error.status === 409 && error.code === "stale_attempt");
+
+  let stalledTailCancelled = false;
+  const stalledTail = client(async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('{"error":"checkpoint_version_conflict"}')); },
+    cancel() { stalledTailCancelled = true; },
+  }), { status: 409 }), { timeoutMs: 100 });
+  await assert.rejects(stalledTail.listAgents(), error =>
+    error instanceof ConflictError && error.status === 409 &&
+    error.code === "checkpoint_version_conflict");
+  assert.equal(stalledTailCancelled, true);
+
+  let cancelled = false;
+  const oversized = client(async () => new Response(new ReadableStream({
+    pull() { return new Promise(() => {}); },
+    cancel() { cancelled = true; return Promise.reject(new Error("cancel failed")); },
+  }), { status: 409, headers: { "content-length": "100000" } }), { maxResponseBytes: 10, timeoutMs: 100 });
+  await assert.rejects(oversized.listAgents(), error =>
+    error instanceof ConflictError && error.status === 409 && error.code === undefined);
+  assert.equal(cancelled, true);
+
+  let stalledCancelled = false;
+  const stalled = client(async () => new Response(new ReadableStream({
+    pull() { return new Promise(() => {}); },
+    cancel() { stalledCancelled = true; },
+  }), { status: 409 }), { timeoutMs: 20 });
+  await assert.rejects(stalled.listAgents(), TaskTimeoutError);
+  assert.equal(stalledCancelled, true);
+});
+
 test("error status is reported without reading large or stalled bodies", async () => {
   for (const [status, error] of [[401, UnauthorizedError], [413, PayloadTooLargeError], [429, QuotaExceededError]]) {
     for (const headers of [{ "content-length": "1000" }, {}]) {
@@ -203,7 +316,7 @@ test("durable approval helpers send request_approval, approve, and reject transi
     return json({
       taskId: "t-1",
       phase: parsed.action === "request_approval" ? "WaitingApproval" : parsed.action === "approve" ? "Queued" : "Cancelled",
-      approvalPrompt: parsed.approvalPrompt ?? "Confirm owner PDF",
+      approvalPrompt: parsed.approvalPrompt ?? "Confirm document",
       approvalDecision: parsed.action === "approve" ? "approved" : parsed.action === "reject" ? "rejected" : null,
       approvedBy: parsed.approvedBy ?? null,
     });
@@ -213,7 +326,7 @@ test("durable approval helpers send request_approval, approve, and reject transi
     idempotencyKey: "hold-1",
     expectedAttempt: 1,
     expectedCheckpointVersion: 0,
-    approvalPrompt: "Confirm owner PDF",
+    approvalPrompt: "Confirm document",
     checkpoint: { step: "draft-ready" },
   });
   assert.equal(held.phase, "WaitingApproval");
@@ -222,7 +335,7 @@ test("durable approval helpers send request_approval, approve, and reject transi
     idempotencyKey: "approve-1",
     expectedAttempt: 1,
     expectedCheckpointVersion: 1,
-    approvedBy: "luke",
+    approvedBy: "reviewer",
   });
   assert.equal(approved.phase, "Queued");
   assert.equal(approved.approvalDecision, "approved");
@@ -230,14 +343,20 @@ test("durable approval helpers send request_approval, approve, and reject transi
   const rejected = await api.rejectTask("t-1", {
     expectedAttempt: 1,
     expectedCheckpointVersion: 1,
-    approvedBy: "luke",
+    approvedBy: "reviewer",
   });
   assert.equal(rejected.phase, "Cancelled");
   assert.equal(rejected.approvalDecision, "rejected");
 
   assert.deepEqual(bodies.map(b => b.action), ["request_approval", "approve", "reject"]);
-  assert.equal(bodies[0].approvalPrompt, "Confirm owner PDF");
-  assert.equal(bodies[1].approvedBy, "luke");
+  assert.equal(bodies[0].approvalPrompt, "Confirm document");
+  assert.equal(bodies[1].approvedBy, "reviewer");
+  assert.equal(bodies[0].expectedAttempt, 1);
+  assert.equal(bodies[0].expectedCheckpointVersion, 0);
+  assert.equal(bodies[1].expectedAttempt, 1);
+  assert.equal(bodies[1].expectedCheckpointVersion, 1);
+  assert.equal(bodies[2].expectedAttempt, 1);
+  assert.equal(bodies[2].expectedCheckpointVersion, 1);
   assert.match(bodies[2].idempotencyKey, /^[0-9a-f]{8}-[0-9a-f-]{27}$/);
 });
 

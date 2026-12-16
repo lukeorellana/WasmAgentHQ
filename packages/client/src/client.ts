@@ -7,6 +7,22 @@ import type {
   RequestApprovalOptions, RequestOptions, TaskRecord, TaskResult, TransitionTaskRequest,
   WaitForTaskOptions,
 } from "./types.js";
+import { validateBearerToken } from "./token.js";
+
+const CONFLICT_ERROR_PREFIX_LIMIT = 4096;
+
+function validateIdempotencyKey(key: unknown): string {
+  if (typeof key !== "string" ||
+      key.length < 1 ||
+      key.length > 128 ||
+      !Array.from(key).every(character => {
+        const code = character.charCodeAt(0);
+        return code >= 0x20 && code <= 0x7e;
+      })) {
+    throw new TypeError("Invalid idempotency key");
+  }
+  return key;
+}
 
 function positiveInteger(value: number, name: string, max = 2_147_483_647): number {
   if (!Number.isSafeInteger(value) || value <= 0 || value > max) {
@@ -70,6 +86,37 @@ async function readBody(response: Response, limit: number, signal: AbortSignal):
   return new TextDecoder().decode(bytes);
 }
 
+async function readConflictCode(response: Response, signal: AbortSignal): Promise<string | undefined> {
+  const length = response.headers.get("content-length");
+  if (length !== null && /^\d+$/.test(length) && Number(length) > CONFLICT_ERROR_PREFIX_LIMIT) {
+    if (response.body) void response.body.cancel().catch(() => {});
+    return undefined;
+  }
+  if (!response.body) return undefined;
+  const reader = response.body.getReader();
+  let total = 0;
+  let prefix = "";
+  const decoder = new TextDecoder();
+  try {
+    while (total < CONFLICT_ERROR_PREFIX_LIMIT) {
+      const { done, value } = await withAbort(reader.read(), signal);
+      if (done) break;
+      const remaining = CONFLICT_ERROR_PREFIX_LIMIT - total;
+      const chunk = value.byteLength > remaining ? value.slice(0, remaining) : value;
+      total += chunk.byteLength;
+      prefix += decoder.decode(chunk, { stream: true });
+      const match = /"error"\s*:\s*"([A-Za-z0-9_-]{1,128})"/.exec(prefix);
+      if (match) return match[1];
+      if (chunk.byteLength < value.byteLength) break;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  prefix += decoder.decode();
+  const match = /"error"\s*:\s*"([A-Za-z0-9_-]{1,128})"/.exec(prefix);
+  return match?.[1];
+}
+
 function taskPath(id: string): string {
   if (typeof id !== "string" || !id || id === "." || id === "..") throw new TypeError("Invalid task ID");
   return `/v1/tasks/${encodeURIComponent(id)}`;
@@ -97,6 +144,11 @@ export class WasmAgentHQClient {
     } else {
       const token = options.token;
       if (typeof token !== "string") throw new TypeError("A token is required");
+      try {
+        validateBearerToken(token);
+      } catch {
+        throw new TypeError("Invalid bearer token");
+      }
       this.getToken = async () => token;
     }
     this.timeoutMs = positiveInteger(options.timeoutMs ?? 30_000, "timeoutMs");
@@ -117,7 +169,13 @@ export class WasmAgentHQClient {
         controller.signal.throwIfAborted();
         return this.getToken();
       }), controller.signal);
-      const headers = new Headers({ authorization: `Bearer ${token}` });
+      let bearer: string;
+      try {
+        bearer = validateBearerToken(token);
+      } catch {
+        throw new WasmAgentHQError("Application API bearer token is invalid");
+      }
+      const headers = new Headers({ authorization: `Bearer ${bearer}` });
       if (body !== undefined) headers.set("content-type", "application/json");
       if (key !== undefined) headers.set("idempotency-key", key);
       const init: RequestInit = { method, headers, redirect: "manual", signal: controller.signal };
@@ -131,6 +189,10 @@ export class WasmAgentHQClient {
         throw new RedirectRefusedError("Application API redirect refused", response.status);
       }
       if (!response.ok) {
+        if (response.status === 409) {
+          const code = await readConflictCode(response, controller.signal);
+          throw errorForStatus(response.status, code);
+        }
         if (response.body) void response.body.cancel().catch(() => {});
         throw errorForStatus(response.status);
       }
@@ -157,6 +219,8 @@ export class WasmAgentHQClient {
     if (request.idempotencyKey !== undefined && options.idempotencyKey !== undefined && request.idempotencyKey !== options.idempotencyKey) {
       throw new TypeError("Conflicting idempotency keys");
     }
+    if (request.idempotencyKey !== undefined) validateIdempotencyKey(request.idempotencyKey);
+    if (options.idempotencyKey !== undefined) validateIdempotencyKey(options.idempotencyKey);
     const key = options.idempotencyKey ?? request.idempotencyKey ?? globalThis.crypto.randomUUID();
     return this.request("/v1/tasks", "POST", options, request, key);
   }
@@ -170,7 +234,14 @@ export class WasmAgentHQClient {
   }
 
   transitionTask(taskId: string, request: TransitionTaskRequest, options?: RequestOptions): Promise<TaskRecord> {
-    return this.request(`${taskPath(taskId)}/transition`, "POST", options, request);
+    if (!Number.isSafeInteger(request.expectedAttempt) || request.expectedAttempt < 1) {
+      throw new TypeError("Invalid expected attempt");
+    }
+    if (!Number.isSafeInteger(request.expectedCheckpointVersion) || request.expectedCheckpointVersion < 0) {
+      throw new TypeError("Invalid expected checkpoint version");
+    }
+    const key = validateIdempotencyKey(request.idempotencyKey ?? globalThis.crypto.randomUUID());
+    return this.request(`${taskPath(taskId)}/transition`, "POST", options, { ...request, idempotencyKey: key });
   }
 
   requestApproval(taskId: string, request: RequestApprovalOptions, options?: RequestOptions): Promise<TaskRecord> {

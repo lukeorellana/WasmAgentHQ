@@ -23,7 +23,7 @@ CASES = (
         ("total > limit", "total > Number.MAX_SAFE_INTEGER"),
     ), "response size bound stream"),
     ("typed error mapping", ERRORS, (
-        ("case 409: return new ConflictError(message, status);",
+        ("case 409: return new ConflictError(message, status, code);",
          "case 409: return new WasmAgentHQError(message, status);"),
     ), "typed status mapping"),
 )
