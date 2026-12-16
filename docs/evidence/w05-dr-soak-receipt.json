@@ -1,0 +1,98 @@
+{
+  "bead": "wasm-i4c.10.4",
+  "branch": "wave3/w05-dr-backup-soak-evidence",
+  "credentials": {
+    "known_dummy_values_redacted": true,
+    "receipt_contains_sensitive_values": false
+  },
+  "deterministic": true,
+  "execution_mode": "offline_host_verification",
+  "helm": {
+    "baseline_render_sha256": "cb54cb921a325c7de10ec56a2cc8e36b82675d8f26bdf0275c3e548ddb2711c1",
+    "baseline_template_passed": true,
+    "candidate_render_sha256": "68e6a5ca06b3647a38bfd48f5feb47a17e1e3003ad25b6ba6102f989225d9fa8",
+    "candidate_revision_rendered": true,
+    "credential_probe_passed": true,
+    "credential_values_appear_only_in_render_output": true,
+    "credentials_in_receipt": 0,
+    "lint_passed": true,
+    "rollback_render_sha256": "cb54cb921a325c7de10ec56a2cc8e36b82675d8f26bdf0275c3e548ddb2711c1",
+    "rollback_values_parity_passed": true
+  },
+  "host": {
+    "docker_daemon_available": false,
+    "helm_installed": true,
+    "kind_installed": false,
+    "kubectl_installed": true,
+    "pg_restore_installed": true
+  },
+  "kind": {
+    "available": false,
+    "cluster_detected": false,
+    "live_measurements": false,
+    "reason": "Docker daemon unavailable and kind is not installed on this host"
+  },
+  "live_kind_cluster_executed": false,
+  "live_kind_gates": [
+    "Docker daemon running",
+    "kind installed",
+    "Cilium provisioned",
+    "pg_dump and pg_restore against in-cluster PostgreSQL",
+    "controller and worker kill/restart lease recovery",
+    "multi-hour foreground+background soak with live RSS/latency/error metrics",
+    "real helm upgrade and helm rollback"
+  ],
+  "locally_executed": [
+    "helm lint",
+    "helm template baseline/candidate/rollback",
+    "verify-postgres-restore.py complete fixture",
+    "SQL migration restore sequence checks",
+    "deterministic lease-reclaim and stale-fence check",
+    "deterministic registration reconciliation",
+    "deterministic expired-approval post-restore check",
+    "deterministic foreground/background soak simulation",
+    "Cargo journal-state stale lease and idempotency tests"
+  ],
+  "postgres_restore": {
+    "archive_fixture": "infra/tests/fixtures/complete.pgdump",
+    "executed": true,
+    "migration_count": 14,
+    "pg_restore_fixture_check_passed": true,
+    "sql_migration_sequence_passed": true,
+    "verifier": "scripts/verify-postgres-restore.py",
+    "waiting_approval_migration_present": true
+  },
+  "recovery": {
+    "committed_transition_count": 1,
+    "expired_approval_rejected_after_restore": true,
+    "new_fence": 2,
+    "registration_reconciliation_passed": true,
+    "stale_fence_commit_rejected": true,
+    "stale_lease_reclaim_passed": true,
+    "zero_duplicate_committed_transitions": true
+  },
+  "rust": {
+    "command": "cargo test --quiet --test journal_state",
+    "executed": true,
+    "passed": true,
+    "summary_seen": true,
+    "target": "crates/control-plane/tests/journal_state.rs"
+  },
+  "schema": "w05-dr-soak-recovery/v1",
+  "soak": {
+    "background_tasks": 3000,
+    "duration_hours": 0,
+    "error_rate_synthetic": 0.0,
+    "execution": "deterministic_in_process",
+    "foreground_samples": 1000,
+    "latency_ms_synthetic": {
+      "p50": 23.0,
+      "p95": 25.0,
+      "p99": 25.0
+    },
+    "live": false,
+    "live_measurements": false,
+    "rss_mib_synthetic": 158
+  },
+  "status": "pass_offline"
+}

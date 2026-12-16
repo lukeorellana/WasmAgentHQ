@@ -213,6 +213,58 @@ fn stale_fence_cannot_checkpoint_or_commit_result() {
 }
 
 #[test]
+fn committed_result_replay_is_zero_duplicate_transition_after_restart() {
+    let journal = InMemoryJournal::default();
+    let task = journal.submit(new_task("restore-approval-task")).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let claim = journal
+        .claim("worker-a", now, Duration::seconds(30))
+        .unwrap()
+        .unwrap();
+
+    let first = journal
+        .commit_result(task.id, claim.fence, "done-after-restore", json!({"answer": 42}))
+        .unwrap();
+    let replay = journal
+        .commit_result(task.id, claim.fence, "done-after-restore", json!({"answer": 42}))
+        .unwrap();
+
+    assert_eq!(first, replay);
+    assert_eq!(journal.get(task.id).unwrap().phase, TaskPhase::Completed);
+    assert_eq!(
+        journal.commit_result(
+            task.id,
+            claim.fence,
+            "done-after-restore",
+            json!({"answer": 43}),
+        ),
+        Err(JournalError::IdempotencyConflict)
+    );
+}
+
+#[test]
+fn expired_approval_is_rejected_by_stale_attempt_after_restore() {
+    let journal = InMemoryJournal::default();
+    let task = journal.submit(new_task("approval-restore-task")).unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let original = journal
+        .claim("worker-a", now, Duration::seconds(30))
+        .unwrap()
+        .unwrap();
+
+    let reclaimed = journal
+        .claim("worker-b", now + Duration::seconds(31), Duration::seconds(30))
+        .unwrap()
+        .unwrap();
+    assert_eq!(reclaimed.task.id, task.id);
+    assert_ne!(reclaimed.fence, original.fence);
+    assert_eq!(
+        journal.commit_result(task.id, original.fence, "expired-approval", json!({"approved": true})),
+        Err(JournalError::StaleFence)
+    );
+}
+
+#[test]
 fn checkpoint_replay_is_idempotent_but_conflicting_payload_is_rejected() {
     let journal = InMemoryJournal::default();
     let task = journal.submit(new_task("submission-1")).unwrap();

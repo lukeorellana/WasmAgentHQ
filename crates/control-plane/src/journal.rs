@@ -221,7 +221,6 @@ impl InMemoryJournal {
     ) -> Result<Value, JournalError> {
         let mut state = self.state.lock().expect("journal mutex poisoned");
         let task = state.tasks.get(&task_id).ok_or(JournalError::NotFound)?;
-        Self::ensure_active(task, fence)?;
         let key = (task_id, idempotency_key.to_owned());
         if let Some(existing) = state.result_keys.get(&key) {
             return if existing == &value {
@@ -230,6 +229,7 @@ impl InMemoryJournal {
                 Err(JournalError::IdempotencyConflict)
             };
         }
+        Self::ensure_active(task, fence)?;
         state.result_keys.insert(key, value.clone());
         state.results.insert(task_id, value.clone());
         let parent_id = state
