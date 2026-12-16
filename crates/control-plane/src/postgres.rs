@@ -1087,10 +1087,6 @@ impl PostgresJournal {
                 .fetch_optional(&mut *tx)
                 .await?
                 .unwrap_or_else(|| "".to_owned());
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("tenant-spend:{tenant_id}"))
-            .execute(&mut *tx)
-            .await?;
         let spend_lock_id = match capability {
             "model.invoke" => Some(1_i32),
             "web.search" => Some(2_i32),
@@ -1101,6 +1097,14 @@ impl PostgresJournal {
                 .bind(lock_id)
                 .execute(&mut *tx)
                 .await?;
+        }
+        if !tenant_id.is_empty() {
+            sqlx::query(
+                "SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext($1))",
+            )
+            .bind(format!("tenant-spend:{tenant_id}"))
+            .execute(&mut *tx)
+            .await?;
         }
         let policy: (bool, bool, Option<i64>, Option<i64>) = sqlx::query_as(
             "SELECT model_kill_switch, search_kill_switch, max_hourly_model_tokens, \
