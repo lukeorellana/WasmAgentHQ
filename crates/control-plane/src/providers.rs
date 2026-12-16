@@ -1,6 +1,7 @@
 use crate::azure_identity::{TokenCredential, WorkloadIdentityConfig, WorkloadIdentityCredential};
 use async_trait::async_trait;
 use serde::Deserialize;
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use wasmagenthq_protocol::ModelInvokeRequest;
 pub use wasmagenthq_protocol::SearchResultItem;
@@ -15,6 +16,99 @@ pub struct ProviderSpendLimits {
     pub search_kill_switch: bool,
     pub model_hourly_tokens: Option<u64>,
     pub search_hourly_calls: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TenantSpendPolicy {
+    pub tenant_id: String,
+    pub model_kill_switch: bool,
+    pub search_kill_switch: bool,
+    pub model_hourly_tokens: Option<u64>,
+    pub search_hourly_calls: Option<u64>,
+}
+
+impl TenantSpendPolicy {
+    pub fn from_value(value: &Value) -> anyhow::Result<Option<Self>> {
+        let tenant_id = value
+            .get("tenantId")
+            .or_else(|| value.get("tenant_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        anyhow::ensure!(
+            !tenant_id.is_empty()
+                && tenant_id.len() <= 128
+                && tenant_id.bytes().all(|byte| {
+                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                }),
+            "invalid tenantId"
+        );
+        fn flag(value: Option<&Value>, name: &str) -> anyhow::Result<bool> {
+            match value.and_then(Value::as_bool) {
+                None if value.is_none() => Ok(false),
+                Some(value) => Ok(value),
+                None => anyhow::bail!("{name} must be true or false"),
+            }
+        }
+        fn limit(value: Option<&Value>, name: &str) -> anyhow::Result<Option<u64>> {
+            let Some(value) = value else {
+                return Ok(None);
+            };
+            let parsed = value
+                .as_u64()
+                .ok_or_else(|| anyhow::anyhow!("{name} must be an unsigned integer"))?;
+            anyhow::ensure!(
+                parsed <= i64::MAX as u64,
+                "{name} exceeds PostgreSQL bigint"
+            );
+            Ok((parsed != 0).then_some(parsed))
+        }
+        Ok(Some(Self {
+            tenant_id: tenant_id.to_owned(),
+            model_kill_switch: flag(
+                value
+                    .get("modelKillSwitch")
+                    .or_else(|| value.get("model_kill_switch")),
+                "modelKillSwitch",
+            )?,
+            search_kill_switch: flag(
+                value
+                    .get("searchKillSwitch")
+                    .or_else(|| value.get("search_kill_switch")),
+                "searchKillSwitch",
+            )?,
+            model_hourly_tokens: limit(
+                value
+                    .get("modelHourlyTokens")
+                    .or_else(|| value.get("model_hourly_tokens")),
+                "modelHourlyTokens",
+            )?,
+            search_hourly_calls: limit(
+                value
+                    .get("searchHourlyCalls")
+                    .or_else(|| value.get("search_hourly_calls")),
+                "searchHourlyCalls",
+            )?,
+        }))
+    }
+
+    pub fn parse_json(value: &str) -> anyhow::Result<Vec<Self>> {
+        let parsed: Value = serde_json::from_str(value)
+            .map_err(|_| anyhow::anyhow!("invalid tenant spend JSON"))?;
+        let values = parsed
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("tenant spend JSON must be an object"))?;
+        values
+            .iter()
+            .map(|(tenant_id, policy)| {
+                let mut policy = policy.clone();
+                if let Value::Object(fields) = &mut policy {
+                    fields.insert("tenantId".to_owned(), Value::String(tenant_id.clone()));
+                }
+                TenantSpendPolicy::from_value(&policy)?
+                    .ok_or_else(|| anyhow::anyhow!("invalid tenant spend policy"))
+            })
+            .collect()
+    }
 }
 
 impl ProviderSpendLimits {
@@ -111,6 +205,10 @@ fn endpoint(value: &str, loopback: bool) -> anyhow::Result<reqwest::Url> {
         "invalid provider endpoint"
     );
     Ok(url)
+}
+
+pub fn validate_egress_endpoint(value: &str, loopback: bool) -> anyhow::Result<()> {
+    endpoint(value, loopback).map(|_| ())
 }
 
 fn client(deadline: Duration) -> anyhow::Result<reqwest::Client> {

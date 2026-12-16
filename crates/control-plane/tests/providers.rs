@@ -373,6 +373,22 @@ fn spend_configuration_rejects_invalid_values() {
     assert_eq!(configured.search_hourly_calls, None);
 }
 
+#[test]
+fn tenant_spend_configuration_is_typed_and_validated() {
+    use wasmagenthq_control_plane::providers::TenantSpendPolicy;
+    let policies = TenantSpendPolicy::parse_json(
+        r#"{"tenant-a":{"modelKillSwitch":true,"modelHourlyTokens":100,"searchHourlyCalls":10},"tenant-b":{"searchKillSwitch":true}}"#,
+    )
+    .unwrap();
+    assert_eq!(policies.len(), 2);
+    assert_eq!(policies[0].tenant_id, "tenant-a");
+    assert!(policies[0].model_kill_switch);
+    assert_eq!(policies[0].model_hourly_tokens, Some(100));
+    assert_eq!(policies[0].search_hourly_calls, Some(10));
+    assert!(policies[1].search_kill_switch);
+    assert!(TenantSpendPolicy::parse_json(r#"{"Tenant A":{"modelKillSwitch":true}}"#).is_err());
+}
+
 #[tokio::test]
 async fn compatible_model_sends_normalized_non_streaming_requests() {
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();

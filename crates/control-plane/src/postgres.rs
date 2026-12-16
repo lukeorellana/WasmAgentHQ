@@ -192,7 +192,9 @@ impl PostgresJournal {
         // CREATE INDEX CONCURRENTLY. Poll without leaving a waiting SQL statement.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
-            let (locked,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock(72945308140116)")
+            let migration_lock_key = 72945308140116_i64;
+            let (locked,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
+                .bind(migration_lock_key)
                 .fetch_one(&mut *connection)
                 .await?;
             if locked {
@@ -285,6 +287,50 @@ impl PostgresJournal {
             "provider runtime policy missing"
         );
         Ok(())
+    }
+
+    pub async fn set_tenant_spend_policy(
+        &self,
+        tenant_id: &str,
+        policy: ProviderSpendLimits,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !tenant_id.is_empty()
+                && tenant_id.len() <= 128
+                && tenant_id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+            "invalid tenant_id"
+        );
+        sqlx::query(
+            "INSERT INTO tenant_spend_policy \
+             (tenant_id, model_kill_switch, search_kill_switch, max_hourly_model_tokens, max_hourly_web_searches, policy_epoch, updated_at) \
+             VALUES ($1,$2,$3,$4,$5,1,clock_timestamp()) \
+             ON CONFLICT (tenant_id) DO UPDATE SET \
+              model_kill_switch=EXCLUDED.model_kill_switch, \
+              search_kill_switch=EXCLUDED.search_kill_switch, \
+              max_hourly_model_tokens=EXCLUDED.max_hourly_model_tokens, \
+              max_hourly_web_searches=EXCLUDED.max_hourly_web_searches, \
+              policy_epoch=tenant_spend_policy.policy_epoch+1, \
+              updated_at=clock_timestamp()",
+        )
+        .bind(tenant_id)
+        .bind(policy.model_kill_switch)
+        .bind(policy.search_kill_switch)
+        .bind(policy.model_hourly_tokens.map(i64::try_from).transpose()?)
+        .bind(policy.search_hourly_calls.map(i64::try_from).transpose()?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn tenant_for_task(&self, task_id: Uuid) -> anyhow::Result<Option<String>> {
+        let tenant: Option<String> =
+            sqlx::query_scalar("SELECT tenant_id FROM app_task_submissions WHERE task_id=$1")
+                .bind(task_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(tenant.filter(|tenant| !tenant.is_empty()))
     }
 
     async fn load_task(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> anyhow::Result<PgTask> {
@@ -1037,6 +1083,12 @@ impl PostgresJournal {
             general_model,
         } = spec;
         let mut tx = self.pool.begin().await?;
+        let tenant_id: String =
+            sqlx::query_scalar("SELECT tenant_id FROM app_task_submissions WHERE task_id=$1")
+                .bind(task_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .unwrap_or_else(|| "".to_owned());
         let spend_lock_id = match capability {
             "model.invoke" => Some(1_i32),
             "web.search" => Some(2_i32),
@@ -1054,8 +1106,17 @@ impl PostgresJournal {
         )
         .fetch_one(&mut *tx)
         .await?;
-        if (general_model && (self.spend_limits.model_kill_switch || policy.0))
-            || (capability == "web.search" && (self.spend_limits.search_kill_switch || policy.1))
+        let tenant_policy: Option<(bool, bool, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT model_kill_switch, search_kill_switch, max_hourly_model_tokens, \
+             max_hourly_web_searches FROM tenant_spend_policy WHERE tenant_id=$1",
+        )
+        .bind(&tenant_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let tenant_policy = tenant_policy.unwrap_or((false, false, None, None));
+        if (general_model && (self.spend_limits.model_kill_switch || policy.0 || tenant_policy.0))
+            || (capability == "web.search"
+                && (self.spend_limits.search_kill_switch || policy.1 || tenant_policy.1))
         {
             return Err(JournalError::ProviderDisabled.into());
         }
@@ -1067,9 +1128,11 @@ impl PostgresJournal {
             })
         };
         let hourly_limit = if capability == "model.invoke" && budget.is_some() {
-            strictest(self.spend_limits.model_hourly_tokens, policy.2)?
+            let limit = strictest(self.spend_limits.model_hourly_tokens, policy.2)?;
+            strictest(limit, tenant_policy.2)?
         } else if paid_search {
-            strictest(self.spend_limits.search_hourly_calls, policy.3)?
+            let limit = strictest(self.spend_limits.search_hourly_calls, policy.3)?;
+            strictest(limit, tenant_policy.3)?
         } else {
             None
         };
@@ -1145,6 +1208,7 @@ impl PostgresJournal {
                 if let Some(limit) = hourly_limit {
                     Self::check_hourly_spend(
                         &mut tx,
+                        task_id,
                         capability,
                         paid_search,
                         budget,
@@ -1199,7 +1263,16 @@ impl PostgresJournal {
             Self::check_model_budget(&mut tx, task_id, request, budget, None).await?;
         }
         if let Some(limit) = hourly_limit {
-            Self::check_hourly_spend(&mut tx, capability, paid_search, budget, limit, None).await?;
+            Self::check_hourly_spend(
+                &mut tx,
+                task_id,
+                capability,
+                paid_search,
+                budget,
+                limit,
+                None,
+            )
+            .await?;
         }
         let budget = budget
             .or(paid_search.then_some(1))
@@ -1208,8 +1281,8 @@ impl PostgresJournal {
             .map_err(|_| JournalError::LimitExceeded("maxModelTokens"))?;
         let affected = sqlx::query(
             "INSERT INTO operations \
-             (id, task_id, fence, idempotency_key, capability, request, status, reserved_model_tokens) \
-             SELECT $1, $2, $3, $4, $5, $6, 'Started', $7 FROM leases \
+             (id, task_id, fence, idempotency_key, capability, request, status, reserved_model_tokens, tenant_id) \
+             SELECT $1, $2, $3, $4, $5, $6, 'Started', $7, $8 FROM leases \
              WHERE task_id = $2 AND fence = $3 AND expires_at > clock_timestamp()",
         )
         .bind(Uuid::new_v4())
@@ -1219,6 +1292,7 @@ impl PostgresJournal {
         .bind(capability)
         .bind(request)
         .bind(budget)
+        .bind(&tenant_id)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -1233,6 +1307,7 @@ impl PostgresJournal {
 
     async fn check_hourly_spend(
         tx: &mut Transaction<'_, Postgres>,
+        task_id: Uuid,
         capability: &str,
         paid_search: bool,
         budget: Option<u64>,
@@ -1240,10 +1315,16 @@ impl PostgresJournal {
         exclude: Option<(Uuid, &str)>,
     ) -> anyhow::Result<()> {
         let requested = if paid_search { 1 } else { budget.unwrap_or(0) };
+        let tenant_id: String =
+            sqlx::query_scalar("SELECT tenant_id FROM app_task_submissions WHERE task_id=$1")
+                .bind(task_id)
+                .fetch_optional(&mut **tx)
+                .await?
+                .unwrap_or_else(|| "".to_owned());
         let query = if paid_search {
             "SELECT count(*)::numeric + $5::numeric > $4::numeric FROM operations \
              WHERE capability = $1 AND created_at >= statement_timestamp() - interval '1 hour' \
-             AND ($2::uuid IS NULL OR task_id <> $2 OR idempotency_key <> $3)"
+             AND tenant_id=$6 AND ($2::uuid IS NULL OR task_id <> $2 OR idempotency_key <> $3)"
         } else {
             // Invalid or out-of-range historical accounting fails closed, without bigint
             // casts that can overflow on untrusted JSON. Aggregate in PostgreSQL.
@@ -1279,7 +1360,7 @@ impl PostgresJournal {
                  ELSE 18446744073709551616 END AS failed \
              ) tokens \
              WHERE capability = $1 AND created_at >= statement_timestamp() - interval '1 hour' \
-             AND ($2::uuid IS NULL OR task_id <> $2 OR idempotency_key <> $3)"
+             AND tenant_id=$6 AND ($2::uuid IS NULL OR task_id <> $2 OR idempotency_key <> $3)"
         };
         let (exceeded,): (bool,) = sqlx::query_as(query)
             .bind(capability)
@@ -1287,6 +1368,7 @@ impl PostgresJournal {
             .bind(exclude.map(|entry| entry.1))
             .bind(limit.to_string())
             .bind(requested.to_string())
+            .bind(&tenant_id)
             .fetch_one(&mut **tx)
             .await?;
         if exceeded {

@@ -614,7 +614,7 @@ async fn online_index_build_does_not_block_journal_writes() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, (1..=13).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=14).collect::<Vec<_>>());
     let (valid, policy_rows): (bool, i64) = sqlx::query_as(
         "SELECT (SELECT indisvalid FROM pg_index \
          WHERE indexrelid = 'operations_capability_created_at_idx'::regclass), \
@@ -1425,6 +1425,108 @@ async fn twenty_parallel_spend_reservations_never_overshoot_hourly_cap() {
         "hourly cap of 1,000 tokens allows exactly 5 x 200-token calls"
     );
     assert_eq!(rejected, 15, "remaining 15 racing calls must be rejected");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn twenty_parallel_per_tenant_reservations_never_overshoot_hourly_cap() {
+    let (_guard, pool, journal) = setup(ProviderSpendLimits::default()).await;
+    journal
+        .set_tenant_spend_policy(
+            "tenant-a",
+            ProviderSpendLimits {
+                model_hourly_tokens: Some(1_000),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut claimed_tasks = Vec::with_capacity(20);
+    for idx in 0..20usize {
+        let claimed = claim(&journal, &format!("tenant-race-{idx}")).await;
+        sqlx::query(
+            "INSERT INTO app_task_submissions (task_id, app_id, tenant_id, idempotency_key, request_hash, input_payload) \
+             VALUES ($1, 'test-app', 'tenant-a', $2, 'hash', '{}'::jsonb)",
+        )
+        .bind(claimed.task.id)
+        .bind(format!("tenant-race-{idx}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        claimed_tasks.push((idx, claimed));
+    }
+
+    let mut handles = Vec::new();
+    for (idx, claimed) in claimed_tasks {
+        let j = journal.clone();
+        handles.push(tokio::spawn(async move {
+            j.reserve_model_with_budget(
+                claimed.task.id,
+                claimed.fence,
+                &format!("tenant-race-op-{idx}"),
+                &model_request(&format!("tenant-race-prompt-{idx}")),
+                200,
+            )
+            .await
+        }));
+    }
+
+    let mut allowed = 0usize;
+    let mut rejected = 0usize;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(OperationReservation::Reserved) => allowed += 1,
+            Err(err)
+                if err
+                    .downcast_ref::<JournalError>()
+                    .is_some_and(|e| matches!(e, JournalError::LimitExceeded(_))) =>
+            {
+                rejected += 1;
+            }
+            other => panic!("unexpected per-tenant spend reservation result: {other:?}"),
+        }
+    }
+    assert_eq!(allowed, 5);
+    assert_eq!(rejected, 15);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn per_tenant_kill_switch_blocks_before_reservation() {
+    let (_guard, pool, journal) = setup(ProviderSpendLimits::default()).await;
+    journal
+        .set_tenant_spend_policy(
+            "tenant-a",
+            ProviderSpendLimits {
+                model_kill_switch: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let claimed = claim(&journal, "tenant-kill").await;
+    sqlx::query(
+        "INSERT INTO app_task_submissions (task_id, app_id, tenant_id, idempotency_key, request_hash, input_payload) \
+         VALUES ($1, 'test-app', 'tenant-a', 'tenant-kill', 'hash', '{}'::jsonb)",
+    )
+    .bind(claimed.task.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        journal
+            .reserve_model_with_budget(
+                claimed.task.id,
+                claimed.fence,
+                "tenant-kill-op",
+                &model_request("tenant-kill-prompt"),
+                10,
+            )
+            .await
+            .unwrap_err()
+            .downcast_ref::<JournalError>(),
+        Some(JournalError::ProviderDisabled)
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
