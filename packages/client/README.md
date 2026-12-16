@@ -32,11 +32,37 @@ to one `createTask` call; supply and retain your own key to retry safely.
 `waitForTask` returns a terminal task record, including failed or cancelled
 tasks. Use `getTaskResult` for the terminal result.
 
+Static and provider tokens must be non-empty and contain only valid bearer
+token characters. The client never sends a malformed token.
+
+Application hosts running a projected service-account token file can rotate it
+between requests with the zero-runtime-dependency helper:
+
+```ts
+import {
+  createServiceAccountTokenProvider,
+  WasmAgentHQClient,
+} from "@wasmagenthq/client";
+
+const client = new WasmAgentHQClient({
+  baseUrl: "https://api.example.com",
+  getToken: createServiceAccountTokenProvider("/var/run/secrets/token"),
+});
+```
+
+The provider reads the file for every request. Empty, unreadable, or invalid
+file contents fail closed and are never sent as a bearer credential.
+
 Requests default to a 30-second timeout and a 256 KiB response limit; configure
 `timeoutMs` and `maxResponseBytes` on the client. Individual requests accept
 `signal` and `timeoutMs`; polling also accepts `pollIntervalMs`. Timeouts include
 token acquisition and response reading. A custom token provider or fetch
 implementation must cooperate with cancellation to stop its own underlying work.
+
+For `409 Conflict` responses, `ConflictError.code` contains a bounded API
+error code when the small JSON error prefix is readable. Oversized and stalled
+error bodies remain cancelled or timeout-bounded and do not expand response
+buffering.
 
 To run the PostgreSQL-backed contract after building the SDK, set
 `TEST_DATABASE_URL` to an isolated test database and run:

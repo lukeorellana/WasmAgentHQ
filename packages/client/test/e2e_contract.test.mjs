@@ -76,7 +76,7 @@ test("compiled SDK contract against live application API and PostgreSQL", async 
   assert.equal(adapter.backendName, "wasmhq");
 
   const approvalTask = await adapter.createTask(
-    { agent: "researcher", objective: "live-approval-flow", input: { form: "clinic-intake" } },
+    { agent: "researcher", objective: "live-approval-flow", input: { form: "document-review" } },
     { idempotencyKey: "live-approval-1" },
   );
   const claimApproval = await fetch(`${baseUrl}/__contract/claim`, { method: "POST" });
@@ -87,18 +87,18 @@ test("compiled SDK contract against live application API and PostgreSQL", async 
     idempotencyKey: "live-hold-1",
     expectedAttempt: 1,
     expectedCheckpointVersion: 0,
-    approvalPrompt: "Confirm owner intake PDF before sending",
+    approvalPrompt: "Confirm document before processing",
     checkpoint: { step: "awaiting-human" },
   });
   assert.equal(held.phase, "WaitingApproval");
-  assert.equal(held.approvalPrompt, "Confirm owner intake PDF before sending");
+  assert.equal(held.approvalPrompt, "Confirm document before processing");
 
   // Replaying approve with the same key is idempotent; stale attempt conflicts.
   const approved = await adapter.approveTask(approvalTask.taskId, {
     idempotencyKey: "live-approve-1",
     expectedAttempt: 1,
     expectedCheckpointVersion: 1,
-    approvedBy: "luke",
+    approvedBy: "reviewer",
   });
   assert.equal(approved.phase, "Queued");
   assert.equal(approved.attempt, 2);
@@ -108,7 +108,7 @@ test("compiled SDK contract against live application API and PostgreSQL", async 
     idempotencyKey: "live-approve-1",
     expectedAttempt: 1,
     expectedCheckpointVersion: 1,
-    approvedBy: "luke",
+    approvedBy: "reviewer",
   });
   assert.equal(approvedReplay.attempt, 2);
 
@@ -117,7 +117,7 @@ test("compiled SDK contract against live application API and PostgreSQL", async 
       idempotencyKey: "live-approve-dup-2",
       expectedAttempt: 1,
       expectedCheckpointVersion: 1,
-      approvedBy: "luke",
+      approvedBy: "reviewer",
     }),
     ConflictError,
   );
@@ -138,7 +138,7 @@ test("compiled SDK contract against live application API and PostgreSQL", async 
         taskId: approvalTask.taskId,
         agentName: "researcher",
         attempt: 2,
-        objective: "complete approved clinic intake",
+        objective: "complete approved document review",
         checkpoint: { revision: 1, schemaVersion: "v1", state: { step: "awaiting-human" } },
       }),
     });
@@ -172,7 +172,7 @@ test("compiled SDK contract against live application API and PostgreSQL", async 
     idempotencyKey: "live-rdec-1",
     expectedAttempt: 1,
     expectedCheckpointVersion: 0,
-    approvedBy: "luke",
+    approvedBy: "reviewer",
   });
   assert.equal(rejected.phase, "Cancelled");
   assert.equal(rejected.approvalDecision, "rejected");
