@@ -7,6 +7,7 @@ import {
   WasmAgentHQClient, WasmAgentHQAdapter, WasmAgentHQError, UnauthorizedError, ForbiddenAgentError,
   NotFoundError, ConflictError, PayloadTooLargeError, QuotaExceededError,
   TaskTimeoutError, RedirectRefusedError, ResponseTooLargeError, createServiceAccountTokenProvider,
+  validateBearerToken,
 } from "../dist/index.js";
 
 const json = (value, status = 200, headers = {}) =>
@@ -39,8 +40,16 @@ test("methods use the API paths, shapes, credentials and idempotency keys", asyn
   assert.equal(calls[3].init.headers.get("idempotency-key"), "option-key");
   assert.equal(calls[0].init.headers.get("authorization"), "Bearer secret");
   assert.equal(calls[6].init.method, "POST");
-  assert.equal(JSON.parse(calls[6].init.body).action, "complete");
+  const transitionBody = JSON.parse(calls[6].init.body);
+  assert.equal(transitionBody.action, "complete");
+  assert.equal(transitionBody.idempotencyKey, "transition");
+  assert.equal(transitionBody.expectedAttempt, 1);
+  assert.equal(transitionBody.expectedCheckpointVersion, 0);
   assert.throws(() => api.createTask({ agent: "a", input: {}, idempotencyKey: "one" }, { idempotencyKey: "two" }), TypeError);
+  assert.throws(() => api.createTask({ agent: "a", input: {}, idempotencyKey: "bad\nkey" }), TypeError);
+  assert.throws(() => api.transitionTask("id", {
+    action: "complete", idempotencyKey: "transition", expectedAttempt: 0, expectedCheckpointVersion: 0, result: 42,
+  }), TypeError);
 });
 
 test("async token provider is called per request without exposing errors", async () => {
@@ -84,10 +93,10 @@ test("service-account projected token file rotates across consecutive requests",
 });
 
 test("invalid static and provider bearer tokens fail closed", async () => {
-  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token"]) {
+  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token", "valid\n"]) {
     assert.throws(() => new WasmAgentHQClient({ baseUrl: "https://api.example.test", token }), TypeError);
   }
-  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token"]) {
+  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token", "valid\n"]) {
     let fetched = false;
     const api = new WasmAgentHQClient({
       baseUrl: "https://api.example.test",
@@ -105,6 +114,24 @@ test("invalid static and provider bearer tokens fail closed", async () => {
     await assert.rejects(createServiceAccountTokenProvider(tokenFile)(), WasmAgentHQError);
     await writeFile(tokenFile, "");
     await assert.rejects(createServiceAccountTokenProvider(tokenFile)(), WasmAgentHQError);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("bearer validation is runtime-neutral and Node provider has a separate entry point", async () => {
+  assert.equal(validateBearerToken("valid-token"), "valid-token");
+  for (const token of ["", " ", "valid token", "valid\r\ntoken", "valid\u0000token", "valid\n"]) {
+    assert.throws(() => validateBearerToken(token), TypeError);
+  }
+
+  const nodeEntry = await import("../dist/node.js");
+  assert.equal(typeof nodeEntry.createServiceAccountTokenProvider, "function");
+  const directory = await mkdtemp(join(process.cwd(), "test", "node-entry-"));
+  const tokenFile = join(directory, "token");
+  try {
+    await writeFile(tokenFile, "node-entry-token\n");
+    assert.equal(await nodeEntry.createServiceAccountTokenProvider(tokenFile)(), "node-entry-token");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -324,6 +351,12 @@ test("durable approval helpers send request_approval, approve, and reject transi
   assert.deepEqual(bodies.map(b => b.action), ["request_approval", "approve", "reject"]);
   assert.equal(bodies[0].approvalPrompt, "Confirm document");
   assert.equal(bodies[1].approvedBy, "reviewer");
+  assert.equal(bodies[0].expectedAttempt, 1);
+  assert.equal(bodies[0].expectedCheckpointVersion, 0);
+  assert.equal(bodies[1].expectedAttempt, 1);
+  assert.equal(bodies[1].expectedCheckpointVersion, 1);
+  assert.equal(bodies[2].expectedAttempt, 1);
+  assert.equal(bodies[2].expectedCheckpointVersion, 1);
   assert.match(bodies[2].idempotencyKey, /^[0-9a-f]{8}-[0-9a-f-]{27}$/);
 });
 

@@ -11,6 +11,19 @@ import { validateBearerToken } from "./token.js";
 
 const CONFLICT_ERROR_PREFIX_LIMIT = 4096;
 
+function validateIdempotencyKey(key: unknown): string {
+  if (typeof key !== "string" ||
+      key.length < 1 ||
+      key.length > 128 ||
+      !Array.from(key).every(character => {
+        const code = character.charCodeAt(0);
+        return code >= 0x20 && code <= 0x7e;
+      })) {
+    throw new TypeError("Invalid idempotency key");
+  }
+  return key;
+}
+
 function positiveInteger(value: number, name: string, max = 2_147_483_647): number {
   if (!Number.isSafeInteger(value) || value <= 0 || value > max) {
     throw new RangeError(`${name} must be a positive integer no greater than ${max}`);
@@ -206,6 +219,8 @@ export class WasmAgentHQClient {
     if (request.idempotencyKey !== undefined && options.idempotencyKey !== undefined && request.idempotencyKey !== options.idempotencyKey) {
       throw new TypeError("Conflicting idempotency keys");
     }
+    if (request.idempotencyKey !== undefined) validateIdempotencyKey(request.idempotencyKey);
+    if (options.idempotencyKey !== undefined) validateIdempotencyKey(options.idempotencyKey);
     const key = options.idempotencyKey ?? request.idempotencyKey ?? globalThis.crypto.randomUUID();
     return this.request("/v1/tasks", "POST", options, request, key);
   }
@@ -219,7 +234,14 @@ export class WasmAgentHQClient {
   }
 
   transitionTask(taskId: string, request: TransitionTaskRequest, options?: RequestOptions): Promise<TaskRecord> {
-    return this.request(`${taskPath(taskId)}/transition`, "POST", options, request);
+    if (!Number.isSafeInteger(request.expectedAttempt) || request.expectedAttempt < 1) {
+      throw new TypeError("Invalid expected attempt");
+    }
+    if (!Number.isSafeInteger(request.expectedCheckpointVersion) || request.expectedCheckpointVersion < 0) {
+      throw new TypeError("Invalid expected checkpoint version");
+    }
+    const key = validateIdempotencyKey(request.idempotencyKey ?? globalThis.crypto.randomUUID());
+    return this.request(`${taskPath(taskId)}/transition`, "POST", options, { ...request, idempotencyKey: key });
   }
 
   requestApproval(taskId: string, request: RequestApprovalOptions, options?: RequestOptions): Promise<TaskRecord> {

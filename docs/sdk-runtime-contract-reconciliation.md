@@ -36,7 +36,7 @@ responses, and never follows redirects that could transfer bearer credentials.
 | `expectedAttempt` | Every transition helper sends `expectedAttempt` in the JSON body. It must be at least `1`; `409` code `stale_attempt` means the recorded attempt changed. |
 | `expectedCheckpointVersion` | Every transition helper sends `expectedCheckpointVersion`, starting at `0`. It must be non-negative; `409` code `checkpoint_version_conflict` means the checkpoint version changed. |
 | `409` conflict codes | `ConflictError` preserves HTTP status `409` and exposes bounded `code` extraction for API JSON. Control-plane codes include `idempotency_conflict`, `agent_not_ready`, `task_not_terminal`, `task_terminal`, `stale_attempt`, `checkpoint_version_conflict`, `invalid_transition`, and `attempt_exhausted`. |
-| Service-account token rotation | `createServiceAccountTokenProvider(path)` reads the projected file on every request, trims only a trailing line ending, validates the resulting bearer token, and fails closed when unreadable or invalid. |
+| Service-account token rotation | `createServiceAccountTokenProvider(path)` reads the projected file on every request, trims only a trailing line ending, validates the resulting bearer token, and fails closed when unreadable or invalid. The Node implementation is isolated at `@wasmagenthq/client/node`; the main entry uses it lazily only for provider calls. |
 | Redirect refusal | Request fetch uses `redirect: "manual"` and throws `RedirectRefusedError` for any redirect, including an opaque redirect response. |
 | Response size bounds | Successful responses default to a 256 KiB (`maxResponseBytes`) bound. Oversized declared or streamed bodies throw `ResponseTooLargeError` and cancel the body. |
 | `app_id` scoping | Authentication maps the bearer credential to an application principal with `app_id` and allowed agents. Task submission, lookup, result, transition, and cancel operations are scoped to that `app_id`; task records expose the scoped `appId`. |
@@ -94,6 +94,6 @@ uv run --with markdown-it-py --with pyyaml python3 scripts/public-export-hygiene
 | --- | --- | --- |
 | SDK build | Exit `0` | 1 build |
 | SDK typecheck | Exit `0` | 1 typecheck |
-| SDK behavior tests | Exit `0` | 18 tests passed |
+| SDK behavior tests | Exit `0` | 19 tests passed |
 | SDK fault mutations | Exit `0` | 5 mutation cases passed |
 | Public Markdown link check | Exit `0` | 1 link check passed |

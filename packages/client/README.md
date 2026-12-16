@@ -53,6 +53,17 @@ const client = new WasmAgentHQClient({
 The provider reads the file for every request. Empty, unreadable, or invalid
 file contents fail closed and are never sent as a bearer credential.
 
+The projected-file provider is Node-specific and is also available from the
+`@wasmagenthq/client/node` subpath. Static and custom-token consumers can use
+the main package without loading filesystem APIs:
+
+```ts
+import { createServiceAccountTokenProvider } from "@wasmagenthq/client/node";
+```
+
+`validateBearerToken` is runtime-neutral and exported from the main package for
+application-host validation before storing or forwarding credentials.
+
 Requests default to a 30-second timeout and a 256 KiB response limit; configure
 `timeoutMs` and `maxResponseBytes` on the client. Individual requests accept
 `signal` and `timeoutMs`; polling also accepts `pollIntervalMs`. Timeouts include
