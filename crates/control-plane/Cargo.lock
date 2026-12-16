@@ -340,6 +340,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
+name = "control-plane"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "axum-server",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jsonwebtoken",
+ "k8s-openapi",
+ "kube",
+ "reqwest",
+ "rustls",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "wasmagenthq-agent",
+ "wasmagenthq-protocol",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3449,41 +3484,6 @@ dependencies = [
  "serde",
  "serde_json",
  "spin-sdk",
- "wasmagenthq-protocol",
-]
-
-[[package]]
-name = "wasmagenthq-control-plane"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "axum-server",
- "base64 0.22.1",
- "chrono",
- "futures",
- "http-body-util",
- "hyper",
- "hyper-util",
- "jsonwebtoken",
- "k8s-openapi",
- "kube",
- "reqwest",
- "rustls",
- "schemars",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "subtle",
- "thiserror",
- "tokio",
- "tower",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "wasmagenthq-agent",
  "wasmagenthq-protocol",
 ]
 

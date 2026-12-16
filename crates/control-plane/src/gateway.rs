@@ -25,6 +25,10 @@ pub trait OperationJournal: Send + Sync {
         Ok(None)
     }
 
+    async fn agent_for_task(&self, _task_id: Uuid) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+
     async fn reserve(
         &self,
         task_id: Uuid,
@@ -118,6 +122,14 @@ impl OperationJournal for PostgresJournal {
 
     async fn tenant_for_task(&self, task_id: Uuid) -> anyhow::Result<Option<String>> {
         PostgresJournal::tenant_for_task(self, task_id).await
+    }
+
+    async fn agent_for_task(&self, task_id: Uuid) -> anyhow::Result<Option<String>> {
+        sqlx::query_scalar("SELECT agent_name FROM tasks WHERE id=$1")
+            .bind(task_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(Into::into)
     }
 
     async fn reserve(
@@ -338,10 +350,26 @@ async fn authorize_task_scope(
                 Json(json!({"error": "operation_journal_error"})),
             )
         })?;
-    if claims
-        .tenant_id
+    let task_agent = state
+        .operations
+        .agent_for_task(task_id)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "operation_journal_error"})),
+            )
+        })?;
+    let tenant_matches = match (claims.tenant_id.as_deref(), task_tenant.as_deref()) {
+        (Some(claim), Some(task)) => claim == task,
+        (None, None) => true,
+        _ => false,
+    };
+    let agent_matches = task_agent
         .as_deref()
-        .is_some_and(|tenant| task_tenant.as_deref().is_none_or(|bound| tenant != bound))
+        .is_none_or(|agent| agent == claims.agent_name);
+    if !tenant_matches
+        || !agent_matches
         || claims.resource != "*" && claims.resource != capability
         || claims.jti.is_empty()
     {

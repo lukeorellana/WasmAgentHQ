@@ -167,4 +167,22 @@ impl TaskTokenSigner {
         }
         Ok(claims)
     }
+
+    pub fn validate_once_scoped(
+        &self,
+        token: &str,
+        tenant_id: Option<&str>,
+        agent_name: &str,
+        resource: &str,
+        attempt_fence: i64,
+        now: DateTime<Utc>,
+    ) -> Result<TaskClaims, TokenError> {
+        let claims =
+            self.validate_scoped(token, tenant_id, agent_name, resource, attempt_fence, now)?;
+        let mut replayed = self.replayed.lock().map_err(|_| TokenError::Invalid)?;
+        if !replayed.insert(claims.jti.clone()) {
+            return Err(TokenError::Replay);
+        }
+        Ok(claims)
+    }
 }

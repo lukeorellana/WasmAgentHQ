@@ -129,3 +129,51 @@ fn token_replay_is_rejected_once_consumed() {
         Err(TokenError::Replay)
     );
 }
+
+#[test]
+fn scoped_token_rejects_tenant_resource_and_replay() {
+    let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let signer = TaskTokenSigner::new(
+        b"a-secret-with-at-least-32-bytes!!",
+        "capability-gateway",
+        Duration::seconds(60),
+    );
+    let token = signer
+        .issue_scoped(&identity(), Some("tenant-a".into()), "model.invoke", now)
+        .unwrap();
+
+    assert_eq!(
+        signer.validate_once_scoped(
+            &token,
+            Some("tenant-b"),
+            "researcher",
+            "model.invoke",
+            7,
+            now,
+        ),
+        Err(TokenError::ScopeMismatch)
+    );
+    assert!(
+        signer
+            .validate_once_scoped(
+                &token,
+                Some("tenant-a"),
+                "researcher",
+                "model.invoke",
+                7,
+                now,
+            )
+            .is_ok()
+    );
+    assert_eq!(
+        signer.validate_once_scoped(
+            &token,
+            Some("tenant-a"),
+            "researcher",
+            "model.invoke",
+            7,
+            now,
+        ),
+        Err(TokenError::Replay)
+    );
+}
