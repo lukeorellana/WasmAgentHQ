@@ -1099,12 +1099,10 @@ impl PostgresJournal {
                 .await?;
         }
         if !tenant_id.is_empty() {
-            sqlx::query(
-                "SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext($1))",
-            )
-            .bind(format!("tenant-spend:{tenant_id}"))
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext($1))")
+                .bind(format!("tenant-spend:{tenant_id}"))
+                .execute(&mut *tx)
+                .await?;
         }
         let policy: (bool, bool, Option<i64>, Option<i64>) = sqlx::query_as(
             "SELECT model_kill_switch, search_kill_switch, max_hourly_model_tokens, \
