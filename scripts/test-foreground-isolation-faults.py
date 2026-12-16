@@ -58,6 +58,18 @@ class Queue:
         else:
             self.active.pop(task.tenant, None)
 
+    def kill_active(self, task: Task) -> None:
+        """Release a stale lease and requeue its task as a fresh attempt."""
+        remaining = self.active.get(task.tenant, 0) - 1
+        if remaining:
+            self.active[task.tenant] = remaining
+        else:
+            self.active.pop(task.tenant, None)
+        if task.workload == "foreground":
+            self.foreground.appendleft(task)
+        else:
+            self.background.append(task)
+
 
 def foreground_never_starves():
     queue = Queue(background_limit=8)
@@ -91,12 +103,13 @@ def tenant_caps_and_graceful_pressure():
 
 def worker_kill_recovery():
     queue = Queue()
+    for index in range(8):
+        queue.admit("background", "batch", f"eval-{index}")
     queue.admit("foreground", "tenant-a", "turn")
     active = queue.dequeue()
-    # Simulate lease loss: active work is requeued once and the stale attempt
-    # cannot commit a duplicate effect.
-    queue.complete(active)
-    queue.admit("foreground", "tenant-a", "turn")
+    queue.kill_active(active)
+    # The stale attempt must not be allowed to commit: completion of the
+    # requeued attempt is the only effect that can advance the task fence.
     recovered = queue.dequeue()
     if recovered.payload != "turn":
         raise AssertionError("worker-kill recovery lost foreground turn")
@@ -105,10 +118,11 @@ def worker_kill_recovery():
 
 def pod_drain_recovery():
     queue = Queue()
+    for index in range(8):
+        queue.admit("background", "batch", f"eval-{index}")
     queue.admit("foreground", "tenant-a", "turn")
     active = queue.dequeue()
-    queue.complete(active)
-    queue.admit("foreground", "tenant-a", "turn")
+    queue.kill_active(active)
     recovered = queue.dequeue()
     if recovered.payload != "turn":
         raise AssertionError("pod-drain recovery lost foreground turn")

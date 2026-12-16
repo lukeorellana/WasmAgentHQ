@@ -186,25 +186,29 @@ impl<T> WorkloadQueue<T> {
     }
 
     pub fn dequeue(&mut self) -> Option<ScheduledTask<T>> {
-        if let Some(task) = self.foreground.pop_front() {
-            let tenant = task.tenant_id.as_str();
-            if self.tenant_active(tenant) >= self.config.per_tenant_concurrency_limit
-                || self.tenant_foreground_active(tenant)
-                    >= self.config.per_tenant_foreground_limit
-                || self.foreground_active >= self.config.foreground_reserved_capacity
-                    && self.foreground_active + self.background_active
-                        >= self.config.total_capacity
-            {
-                self.foreground.push_front(task);
-                return None;
+        if self.foreground_active + self.background_active < self.config.total_capacity {
+            let queued = self.foreground.len();
+            for _ in 0..queued {
+                let task = self.foreground.pop_front()?;
+                let tenant = task.tenant_id.as_str();
+                if self.tenant_active(tenant) >= self.config.per_tenant_concurrency_limit
+                    || self.tenant_foreground_active(tenant)
+                        >= self.config.per_tenant_foreground_limit
+                {
+                    self.foreground.push_back(task);
+                    continue;
+                }
+                self.foreground_active += 1;
+                *self
+                    .tenant_active
+                    .entry(task.tenant_id.clone())
+                    .or_default() += 1;
+                *self
+                    .tenant_foreground_active
+                    .entry(task.tenant_id.clone())
+                    .or_default() += 1;
+                return Some(task);
             }
-            self.foreground_active += 1;
-            *self.tenant_active.entry(task.tenant_id.clone()).or_default() += 1;
-            *self
-                .tenant_foreground_active
-                .entry(task.tenant_id.clone())
-                .or_default() += 1;
-            return Some(task);
         }
 
         let background_capacity =
@@ -217,15 +221,22 @@ impl<T> WorkloadQueue<T> {
         {
             return None;
         }
-        let task = self.background.pop_front()?;
-        let tenant = task.tenant_id.as_str();
-        if self.tenant_active(tenant) >= self.config.per_tenant_concurrency_limit {
-            self.background.push_front(task);
-            return None;
+        let queued = self.background.len();
+        for _ in 0..queued {
+            let task = self.background.pop_front()?;
+            let tenant = task.tenant_id.as_str();
+            if self.tenant_active(tenant) >= self.config.per_tenant_concurrency_limit {
+                self.background.push_back(task);
+                continue;
+            }
+            self.background_active += 1;
+            *self
+                .tenant_active
+                .entry(task.tenant_id.clone())
+                .or_default() += 1;
+            return Some(task);
         }
-        self.background_active += 1;
-        *self.tenant_active.entry(task.tenant_id.clone()).or_default() += 1;
-        Some(task)
+        None
     }
 
     pub fn complete(&mut self, task: &ScheduledTask<T>) {
@@ -1005,6 +1016,28 @@ mod isolation_tests {
         queue
             .enqueue(WorkloadClass::Foreground, "tenant-a", "turn-2")
             .unwrap();
+    }
+
+    #[test]
+    fn foreground_queue_scan_skips_a_tenant_at_its_active_limit() {
+        let mut queue = WorkloadQueue::new(small_config());
+        queue
+            .enqueue(WorkloadClass::Foreground, "tenant-a", "turn-1")
+            .unwrap();
+        queue
+            .enqueue(WorkloadClass::Foreground, "tenant-a", "turn-2")
+            .unwrap();
+        let tenant_a = queue.dequeue().unwrap();
+        queue
+            .enqueue(WorkloadClass::Foreground, "tenant-b", "turn-3")
+            .unwrap();
+
+        let scheduled = queue.dequeue().unwrap();
+        assert_eq!(scheduled.tenant_id, "tenant-b");
+        assert_eq!(scheduled.payload, "turn-3");
+
+        queue.complete(&scheduled);
+        queue.complete(&tenant_a);
     }
 
     #[test]

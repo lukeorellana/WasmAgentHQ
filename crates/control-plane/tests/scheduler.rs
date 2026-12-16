@@ -9,9 +9,9 @@ use uuid::Uuid;
 use wasmagenthq_control_plane::api::{AgentLimits, WasmAgent, WasmAgentSpec, WasmAgentStatus};
 use wasmagenthq_control_plane::runtime_spin::{SpinKubeConfig, build_spin_app};
 use wasmagenthq_control_plane::scheduler::{
-    AgentHttpClient, AdmissionError, Checkpoint, Invocation, InvocationOutcome, SchedulerConfig,
-    Worker, WorkloadClass, WorkloadQueue, delegated_child_policy,
-    runtime_object_serves_snapshot, service_invoke_url,
+    AdmissionError, AgentHttpClient, Checkpoint, Invocation, InvocationOutcome, SchedulerConfig,
+    Worker, WorkloadClass, WorkloadQueue, delegated_child_policy, runtime_object_serves_snapshot,
+    service_invoke_url,
 };
 use wasmagenthq_protocol::Delegation;
 
