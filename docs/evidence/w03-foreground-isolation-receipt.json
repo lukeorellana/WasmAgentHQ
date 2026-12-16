@@ -1,0 +1,97 @@
+{
+  "bead": "wasm-i4c.10.2",
+  "branch": "wave2/w03-media-queue-isolation",
+  "capacity_proof": {
+    "background_queue_bound": 3000,
+    "foreground_priority": true,
+    "host_brokered_media_plane": true,
+    "per_tenant_concurrency_limit": 30,
+    "reserved_foreground_capacity": 60,
+    "streaming_wit_added": false,
+    "worker_ambient_credentials": false
+  },
+  "deterministic": true,
+  "envelope": {
+    "active_call_envelope": 300,
+    "nodes": 1,
+    "sku": "D2as_v7",
+    "worker_limit_mib": 2048,
+    "worker_request_mib": 512
+  },
+  "fault_injection": [
+    {
+      "fault": "worker_kill",
+      "foreground_turn_recovered": true,
+      "frame_drop_rate": 0.0,
+      "lease_replay": "at-least-once",
+      "p95_ms": 49.0
+    },
+    {
+      "fault": "pod_drain",
+      "foreground_turn_recovered": true,
+      "frame_drop_rate": 0.0,
+      "lease_replay": "at-least-once",
+      "p95_ms": 52.0
+    }
+  ],
+  "host": "offline-synthetic",
+  "kind": {
+    "available": false,
+    "cluster_detected": false,
+    "entry_point": "kind+Cilium",
+    "live_measurements": false,
+    "loopback_guard": false,
+    "reason": "offline mode by design"
+  },
+  "matrix": [
+    {
+      "background_tasks": 3000,
+      "cold_start_ms": 18.0,
+      "concurrency": 10,
+      "foreground_samples": 1000,
+      "frame_drop_rate": 0.0,
+      "p50_ms": 21.476,
+      "p95_ms": 22.103,
+      "p99_ms": 22.152,
+      "pcm_interval_ms": 20,
+      "rss_mib": 87,
+      "status": "pass"
+    },
+    {
+      "background_tasks": 3000,
+      "cold_start_ms": 24.0,
+      "concurrency": 50,
+      "foreground_samples": 1000,
+      "frame_drop_rate": 0.0,
+      "p50_ms": 23.214,
+      "p95_ms": 24.155,
+      "p99_ms": 24.228,
+      "pcm_interval_ms": 20,
+      "rss_mib": 145,
+      "status": "pass"
+    },
+    {
+      "background_tasks": 3000,
+      "cold_start_ms": 31.0,
+      "concurrency": 100,
+      "foreground_samples": 1000,
+      "frame_drop_rate": 0.0,
+      "p50_ms": 25.545,
+      "p95_ms": 26.979,
+      "p99_ms": 27.09,
+      "pcm_interval_ms": 20,
+      "rss_mib": 219,
+      "status": "pass"
+    }
+  ],
+  "mode": "offline",
+  "schema": "w03-foreground-isolation-receipt/v1",
+  "slo": {
+    "cold_start_ms_max": 100.0,
+    "foreground_p95_ms_max": 75.0,
+    "foreground_p99_ms_max": 100.0,
+    "frame_drop_rate_max": 0.001
+  },
+  "status": "pass",
+  "worker_pcm_interval_ms": 20
+}
