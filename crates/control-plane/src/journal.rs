@@ -105,7 +105,7 @@ struct State {
     checkpoints: HashMap<(Uuid, String), Value>,
     checkpoint_order: Vec<(Uuid, String)>,
     results: HashMap<Uuid, Value>,
-    result_keys: HashMap<(Uuid, String), Value>,
+    result_keys: HashMap<(Uuid, String), (i64, Value)>,
     delegations: HashMap<String, Delegation>,
 }
 
@@ -222,15 +222,17 @@ impl InMemoryJournal {
         let mut state = self.state.lock().expect("journal mutex poisoned");
         let task = state.tasks.get(&task_id).ok_or(JournalError::NotFound)?;
         let key = (task_id, idempotency_key.to_owned());
-        if let Some(existing) = state.result_keys.get(&key) {
-            return if existing == &value {
+        if let Some((committed_fence, existing)) = state.result_keys.get(&key) {
+            return if *committed_fence != fence {
+                Err(JournalError::StaleFence)
+            } else if existing == &value {
                 Ok(existing.clone())
             } else {
                 Err(JournalError::IdempotencyConflict)
             };
         }
         Self::ensure_active(task, fence)?;
-        state.result_keys.insert(key, value.clone());
+        state.result_keys.insert(key, (fence, value.clone()));
         state.results.insert(task_id, value.clone());
         let parent_id = state
             .tasks

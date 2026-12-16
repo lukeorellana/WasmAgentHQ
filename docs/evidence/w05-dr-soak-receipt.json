@@ -76,7 +76,8 @@
     "executed": true,
     "passed": true,
     "summary_seen": true,
-    "target": "crates/control-plane/tests/journal_state.rs"
+    "target": "crates/control-plane/tests/journal_state.rs",
+    "test_count": 13
   },
   "schema": "w05-dr-soak-recovery/v1",
   "soak": {

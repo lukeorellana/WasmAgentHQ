@@ -223,10 +223,20 @@ fn committed_result_replay_is_zero_duplicate_transition_after_restart() {
         .unwrap();
 
     let first = journal
-        .commit_result(task.id, claim.fence, "done-after-restore", json!({"answer": 42}))
+        .commit_result(
+            task.id,
+            claim.fence,
+            "done-after-restore",
+            json!({"answer": 42}),
+        )
         .unwrap();
     let replay = journal
-        .commit_result(task.id, claim.fence, "done-after-restore", json!({"answer": 42}))
+        .commit_result(
+            task.id,
+            claim.fence,
+            "done-after-restore",
+            json!({"answer": 42}),
+        )
         .unwrap();
 
     assert_eq!(first, replay);
@@ -243,6 +253,39 @@ fn committed_result_replay_is_zero_duplicate_transition_after_restart() {
 }
 
 #[test]
+fn stale_fence_cannot_replay_a_newer_committed_result() {
+    let journal = InMemoryJournal::default();
+    let task = journal
+        .submit(new_task("stale-result-replay-task"))
+        .unwrap();
+    let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    journal
+        .claim("worker-a", now, Duration::seconds(30))
+        .unwrap();
+    let reclaimed = journal
+        .claim(
+            "worker-b",
+            now + Duration::seconds(31),
+            Duration::seconds(30),
+        )
+        .unwrap()
+        .unwrap();
+    journal
+        .commit_result(
+            task.id,
+            reclaimed.fence,
+            "done-by-new-worker",
+            json!({"answer": 42}),
+        )
+        .unwrap();
+
+    assert_eq!(
+        journal.commit_result(task.id, 1, "done-by-new-worker", json!({"answer": 42}),),
+        Err(JournalError::StaleFence)
+    );
+}
+
+#[test]
 fn expired_approval_is_rejected_by_stale_attempt_after_restore() {
     let journal = InMemoryJournal::default();
     let task = journal.submit(new_task("approval-restore-task")).unwrap();
@@ -253,13 +296,22 @@ fn expired_approval_is_rejected_by_stale_attempt_after_restore() {
         .unwrap();
 
     let reclaimed = journal
-        .claim("worker-b", now + Duration::seconds(31), Duration::seconds(30))
+        .claim(
+            "worker-b",
+            now + Duration::seconds(31),
+            Duration::seconds(30),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(reclaimed.task.id, task.id);
     assert_ne!(reclaimed.fence, original.fence);
     assert_eq!(
-        journal.commit_result(task.id, original.fence, "expired-approval", json!({"approved": true})),
+        journal.commit_result(
+            task.id,
+            original.fence,
+            "expired-approval",
+            json!({"approved": true})
+        ),
         Err(JournalError::StaleFence)
     );
 }

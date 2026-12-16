@@ -349,20 +349,25 @@ def rust_journal_verification() -> dict:
     cargo = shutil.which("cargo")
     if cargo is None:
         return {"executed": False, "passed": False, "reason": "cargo unavailable"}
+    env = os.environ.copy()
+    env["RUSTUP_TOOLCHAIN"] = "stable"
     result = run(
         [cargo, "test", "--quiet", "--test", "journal_state"],
         cwd=ROOT / "crates/control-plane",
+        env=env,
     )
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()
         raise DrillError(f"Rust journal recovery tests failed: {detail[:800]}")
     summary = (result.stdout or "") + "\n" + (result.stderr or "")
+    passed_match = re.search(r"(\d+)\s+passed", summary)
     return {
         "executed": True,
         "passed": True,
         "target": "crates/control-plane/tests/journal_state.rs",
         "command": "cargo test --quiet --test journal_state",
-        "summary_seen": "12 passed" in summary,
+        "summary_seen": passed_match is not None,
+        "test_count": int(passed_match.group(1)) if passed_match else None,
     }
 
 
