@@ -778,6 +778,24 @@ impl PostgresJournal {
         payload: &Value,
     ) -> anyhow::Result<()> {
         let mut tx = self.pool.begin().await?;
+        if let Some((existing_payload, committed_fence)) = sqlx::query_as::<_, (Value, i64)>(
+            "SELECT payload, fence FROM results \
+                 WHERE task_id = $1 AND idempotency_key = $2",
+        )
+        .bind(task_id)
+        .bind(idempotency_key)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            if committed_fence != fence {
+                return Err(JournalError::StaleFence.into());
+            }
+            if &existing_payload != payload {
+                return Err(JournalError::IdempotencyConflict.into());
+            }
+            tx.commit().await?;
+            return Ok(());
+        }
         Self::ensure_active(&mut tx, task_id, fence).await?;
         sqlx::query(
             "INSERT INTO results (id, task_id, fence, idempotency_key, payload) \
