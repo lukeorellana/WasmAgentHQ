@@ -32,9 +32,10 @@ const BODY_LIMIT: usize = 65_536;
 const CHECKPOINT_LIMIT: usize = 16_384;
 
 #[derive(Clone, Debug)]
-// v0.1 provides single-operator application scoping, not hostile multi-tenancy.
 pub struct CallerPrincipal {
     pub app_id: String,
+    pub tenant_id: Option<String>,
+    pub tenant_claim_bound: bool,
     pub allowed_agents: BTreeSet<String>,
 }
 
@@ -42,6 +43,8 @@ pub struct CallerPrincipal {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CallerConfig {
     app_id: String,
+    #[serde(default, alias = "tenant_id", alias = "tenantId")]
+    tenant_id: Option<String>,
     allowed_agents: BTreeSet<String>,
     current_token: String,
     previous_token: Option<String>,
@@ -51,6 +54,7 @@ struct CallerConfig {
 pub struct AppAuthenticator {
     tokens: Vec<([u8; 32], CallerPrincipal)>,
     oidc: Option<OidcAuthenticator>,
+    tenant_enforcement: bool,
 }
 
 pub type BearerTokenAuthenticator = AppAuthenticator;
@@ -62,6 +66,10 @@ struct OidcConfig {
     audience: String,
     jwks: Jwks,
     subject_mappings: Vec<SubjectMapping>,
+    #[serde(default, alias = "tenantClaim", alias = "tenant_claim")]
+    tenant_claim: Option<String>,
+    #[serde(default, alias = "tenantEnforcement", alias = "tenant_enforcement")]
+    tenant_enforcement: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +83,8 @@ struct Jwks {
 struct SubjectMapping {
     subject: String,
     app_id: String,
+    #[serde(default, alias = "tenant_id", alias = "tenantId")]
+    tenant_id: Option<String>,
     allowed_agents: BTreeSet<String>,
 }
 
@@ -84,11 +94,19 @@ struct OidcAuthenticator {
     subjects: BTreeMap<String, CallerPrincipal>,
     issuer: String,
     audience: String,
+    tenant_claim: String,
+    tenant_enforcement: bool,
 }
 
 #[derive(Deserialize)]
 struct OidcClaims {
     sub: String,
+    #[serde(default)]
+    tenant_id: Option<String>,
+    #[serde(default)]
+    tid: Option<String>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 fn validate_principal(app_id: &str, allowed_agents: &BTreeSet<String>) -> anyhow::Result<()> {
@@ -109,6 +127,21 @@ fn validate_principal(app_id: &str, allowed_agents: &BTreeSet<String>) -> anyhow
         "invalid app API allowedAgents"
     );
     Ok(())
+}
+
+fn validate_optional_tenant(tenant_id: Option<&str>) -> anyhow::Result<Option<String>> {
+    tenant_id
+        .map(|tenant| {
+            anyhow::ensure!(
+                printable(tenant, 1, 128)
+                    && tenant.bytes().all(|byte| byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'-'),
+                "invalid app API tenantId"
+            );
+            Ok(tenant.to_owned())
+        })
+        .transpose()
 }
 
 impl OidcAuthenticator {
@@ -170,8 +203,11 @@ impl OidcAuthenticator {
                 "invalid app API OIDC subject"
             );
             validate_principal(&mapping.app_id, &mapping.allowed_agents)?;
+            let tenant_id = validate_optional_tenant(mapping.tenant_id.as_deref())?;
             let principal = CallerPrincipal {
                 app_id: mapping.app_id,
+                tenant_claim_bound: tenant_id.is_some(),
+                tenant_id: tenant_id.clone(),
                 allowed_agents: mapping.allowed_agents,
             };
             anyhow::ensure!(
@@ -185,6 +221,10 @@ impl OidcAuthenticator {
             subjects,
             issuer: config.issuer,
             audience: config.audience,
+            tenant_claim: config
+                .tenant_claim
+                .unwrap_or_else(|| "tenant_id".to_owned()),
+            tenant_enforcement: config.tenant_enforcement.unwrap_or(false),
         })
     }
 
@@ -201,7 +241,34 @@ impl OidcAuthenticator {
         validation.validate_nbf = true;
         validation.leeway = 0;
         let claims = decode::<OidcClaims>(token, key, &validation).ok()?.claims;
-        self.subjects.get(&claims.sub).cloned()
+        let mut principal = self.subjects.get(&claims.sub)?.clone();
+        let claim_tenant = claims
+            .extra
+            .get(&self.tenant_claim)
+            .and_then(Value::as_str)
+            .or(if self.tenant_claim == "tenant_id" {
+                claims.tenant_id.as_deref()
+            } else {
+                None
+            })
+            .or(claims.tid.as_deref());
+        let claim_tenant: Option<String> = match claim_tenant {
+            Some(tenant) => validate_optional_tenant(Some(tenant)).ok().flatten(),
+            None => None,
+        };
+        if let Some(bound) = &principal.tenant_id {
+            if claim_tenant.as_deref().is_none_or(|tenant| tenant != bound) {
+                return None;
+            }
+        } else if self.tenant_enforcement {
+            let tenant = claim_tenant.as_ref()?;
+            principal.tenant_id = Some(tenant.clone());
+            principal.tenant_claim_bound = true;
+        } else if let Some(tenant) = claim_tenant {
+            principal.tenant_id = Some(tenant);
+            principal.tenant_claim_bound = true;
+        }
+        Some(principal)
     }
 }
 
@@ -215,13 +282,20 @@ impl AppAuthenticator {
             callers.is_some() || oidc.is_some(),
             "app API authentication is required"
         );
+        let tenant_enforcement = match std::env::var("APP_API_TENANT_ENFORCEMENT").ok().as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => anyhow::bail!("APP_API_TENANT_ENFORCEMENT must be true or false"),
+        };
         let mut auth = match callers {
             Some(callers) => Self::from_json(callers)?,
             None => Self {
                 tokens: Vec::new(),
                 oidc: None,
+                tenant_enforcement,
             },
         };
+        auth.tenant_enforcement = tenant_enforcement;
         auth.oidc = oidc.map(OidcAuthenticator::from_json).transpose()?;
         Ok(auth)
     }
@@ -238,9 +312,15 @@ impl AppAuthenticator {
         let mut tokens = Vec::new();
         for caller in callers {
             validate_principal(&caller.app_id, &caller.allowed_agents)?;
-            anyhow::ensure!(ids.insert(caller.app_id.clone()), "duplicate app API appId");
+            let tenant_id = validate_optional_tenant(caller.tenant_id.as_deref())?;
+            anyhow::ensure!(
+                ids.insert((caller.app_id.clone(), tenant_id.clone())),
+                "duplicate app API appId and tenantId"
+            );
             let principal = CallerPrincipal {
                 app_id: caller.app_id,
+                tenant_claim_bound: tenant_id.is_some(),
+                tenant_id: tenant_id.clone(),
                 allowed_agents: caller.allowed_agents,
             };
             for token in std::iter::once(caller.current_token).chain(caller.previous_token) {
@@ -250,7 +330,11 @@ impl AppAuthenticator {
                 tokens.push((digest, principal.clone()));
             }
         }
-        Ok(Self { tokens, oidc: None })
+        Ok(Self {
+            tokens,
+            oidc: None,
+            tenant_enforcement: false,
+        })
     }
 
     fn authenticate(&self, headers: &HeaderMap) -> Option<CallerPrincipal> {
@@ -271,7 +355,20 @@ impl AppAuthenticator {
                 principal = Some(caller.clone());
             }
         }
-        principal.or_else(|| self.oidc.as_ref()?.authenticate(token))
+        let principal = principal.or_else(|| self.oidc.as_ref()?.authenticate(token));
+        principal.and_then(|principal| {
+            if let Some(bound) = &principal.tenant_id {
+                let header_tenant = headers
+                    .get("x-tenant-id")
+                    .and_then(|value| value.to_str().ok());
+                if header_tenant.is_some_and(|tenant| tenant != bound) {
+                    return None;
+                }
+            } else if self.tenant_enforcement && !principal.tenant_claim_bound {
+                return None;
+            }
+            Some(principal)
+        })
     }
 }
 
@@ -550,6 +647,7 @@ pub async fn resolve_research_objective(
 struct TaskStatus {
     task_id: Uuid,
     app_id: String,
+    tenant_id: String,
     agent: String,
     phase: String,
     attempt: i64,
@@ -565,26 +663,32 @@ struct TaskStatus {
     error: Option<String>,
 }
 
-const TASK_QUERY: &str = "SELECT t.id AS task_id, s.app_id, t.agent_name AS agent, t.phase, \
+const TASK_QUERY: &str = "SELECT t.id AS task_id, s.app_id, s.tenant_id, t.agent_name AS agent, t.phase, \
     t.current_fence AS attempt, ((SELECT count(*) FROM checkpoints c WHERE c.task_id=t.id) + COALESCE(a.checkpoint_version, 0)) AS checkpoint_version, \
     CASE WHEN a.checkpoint_updated_at >= COALESCE((SELECT max(c.created_at) FROM checkpoints c WHERE c.task_id=t.id), '-infinity'::timestamptz) \
          THEN a.checkpoint ELSE (SELECT c.payload FROM checkpoints c WHERE c.task_id=t.id ORDER BY c.created_at DESC, c.id DESC LIMIT 1) END AS checkpoint, \
     t.cancellation_requested, a.approval_prompt, a.approval_decision, a.approved_by, a.decided_at, t.created_at, t.updated_at, \
     CASE WHEN t.phase = 'Failed' THEN 'task_failed' WHEN t.phase = 'Cancelled' THEN 'task_cancelled' ELSE NULL END AS error \
-    FROM tasks t JOIN app_task_submissions s ON s.task_id=t.id LEFT JOIN app_task_transition_state a ON a.task_id=t.id WHERE t.id=$1 AND s.app_id=$2";
+    FROM tasks t JOIN app_task_submissions s ON s.task_id=t.id LEFT JOIN app_task_transition_state a ON a.task_id=t.id \
+    WHERE t.id=$1 AND s.app_id=$2 AND ($3::text IS NULL AND s.tenant_id='' OR s.tenant_id=$3)";
 
-async fn load_task(pool: &PgPool, app_id: &str, id: Uuid) -> ApiResult<TaskStatus> {
+async fn load_task(
+    pool: &PgPool,
+    app_id: &str,
+    tenant_id: Option<&str>,
+    id: Uuid,
+) -> ApiResult<TaskStatus> {
     sqlx::query_as::<_, TaskStatus>(TASK_QUERY)
         .bind(id)
         .bind(app_id)
+        .bind(tenant_id)
         .fetch_optional(pool)
         .await
         .map_err(internal)?
         .ok_or(ApiError(StatusCode::NOT_FOUND, "not_found"))
 }
 
-const SUBMISSION_QUERY: &str =
-    "SELECT task_id, request_hash FROM app_task_submissions WHERE app_id=$1 AND idempotency_key=$2";
+const SUBMISSION_QUERY: &str = "SELECT task_id, request_hash FROM app_task_submissions WHERE app_id=$1 AND tenant_id=$2 AND idempotency_key=$3";
 
 fn existing_submission((id, existing_hash): (Uuid, String), hash: &str) -> ApiResult<Uuid> {
     if existing_hash != hash {
@@ -650,9 +754,11 @@ async fn submit(
             .map_err(internal)?
         )
     );
-    let submission_key = format!("app:{}:{key}", principal.app_id);
+    let tenant_key = principal.tenant_id.as_deref().unwrap_or("");
+    let submission_key = format!("app:{}:tenant:{}:{key}", principal.app_id, tenant_key);
     let existing: Option<(Uuid, String)> = sqlx::query_as(SUBMISSION_QUERY)
         .bind(&principal.app_id)
+        .bind(tenant_key)
         .bind(key)
         .fetch_optional(&state.journal.pool)
         .await
@@ -679,6 +785,7 @@ async fn submit(
             .map_err(internal)?;
         let existing: Option<(Uuid, String)> = sqlx::query_as(SUBMISSION_QUERY)
             .bind(&principal.app_id)
+            .bind(tenant_key)
             .bind(key)
             .fetch_optional(&mut *tx)
             .await
@@ -713,15 +820,21 @@ async fn submit(
             sqlx::query("INSERT INTO tasks (id,submission_key,agent_name,image_digest,objective,phase,policy_snapshot_id) VALUES ($1,$2,$3,$4,$5,'Queued',$6)")
                 .bind(id).bind(&submission_key).bind(&agent.name).bind(&agent.image_digest)
                 .bind(format!("app-task-v1:{id}")).bind(policy_id).execute(&mut *tx).await.map_err(internal)?;
-            sqlx::query("INSERT INTO app_task_submissions (task_id,app_id,idempotency_key,request_hash,input_payload) VALUES ($1,$2,$3,$4,$5)")
-                .bind(id).bind(&principal.app_id).bind(key).bind(&hash).bind(&request.input)
+            sqlx::query("INSERT INTO app_task_submissions (task_id,app_id,tenant_id,idempotency_key,request_hash,input_payload) VALUES ($1,$2,$3,$4,$5,$6)")
+                .bind(id).bind(&principal.app_id).bind(tenant_key).bind(key).bind(&hash).bind(&request.input)
                 .execute(&mut *tx).await.map_err(internal)?;
             (id, StatusCode::CREATED)
         };
         tx.commit().await.map_err(internal)?;
         result
     };
-    let task = load_task(&state.journal.pool, &principal.app_id, id).await?;
+    let task = load_task(
+        &state.journal.pool,
+        &principal.app_id,
+        principal.tenant_id.as_deref(),
+        id,
+    )
+    .await?;
     state
         .runtime
         .ensure_task_crd(id, &task.agent, &format!("app-task-v1:{id}"))
@@ -744,7 +857,13 @@ async fn task(
         .parse()
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "not_found"))?;
     Ok(Json(
-        load_task(&state.journal.pool, &principal.app_id, id).await?,
+        load_task(
+            &state.journal.pool,
+            &principal.app_id,
+            principal.tenant_id.as_deref(),
+            id,
+        )
+        .await?,
     ))
 }
 
@@ -756,7 +875,13 @@ async fn result(
     let id = id
         .parse()
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "not_found"))?;
-    let task = load_task(&state.journal.pool, &principal.app_id, id).await?;
+    let task = load_task(
+        &state.journal.pool,
+        &principal.app_id,
+        principal.tenant_id.as_deref(),
+        id,
+    )
+    .await?;
     match task.phase.as_str() {
         "Completed" => {
             let payload: Value = sqlx::query_scalar("SELECT payload FROM results WHERE task_id=$1")
@@ -880,19 +1005,20 @@ async fn transition(
     let current: Option<(String, i64, bool)> = sqlx::query_as(
         "SELECT t.phase, t.current_fence, t.cancellation_requested FROM tasks t \
          JOIN app_task_submissions s ON s.task_id=t.id \
-         WHERE t.id = $1 AND s.app_id = $2 FOR UPDATE OF t",
+         WHERE t.id = $1 AND s.app_id = $2 AND ($3::text IS NULL AND s.tenant_id='' OR s.tenant_id=$3) FOR UPDATE OF t",
     )
     .bind(id)
     .bind(&principal.app_id)
+    .bind(principal.tenant_id.as_deref())
     .fetch_optional(&mut *tx)
     .await
     .map_err(internal)?;
     let (phase, current_attempt, cancellation_requested) =
         current.ok_or(ApiError(StatusCode::NOT_FOUND, "not_found"))?;
     let previous: Option<(String, Value)> = sqlx::query_as(
-        "SELECT request_hash, response FROM app_task_transitions WHERE task_id=$1 AND app_id=$2 AND idempotency_key=$3",
+        "SELECT request_hash, response FROM app_task_transitions WHERE task_id=$1 AND app_id=$2 AND tenant_id=$3 AND idempotency_key=$4",
     )
-    .bind(id).bind(&principal.app_id).bind(&request.idempotency_key)
+    .bind(id).bind(&principal.app_id).bind(principal.tenant_id.as_deref().unwrap_or("")).bind(&request.idempotency_key)
     .fetch_optional(&mut *tx).await.map_err(internal)?;
     if let Some((previous_hash, response)) = previous {
         if previous_hash != hash {
@@ -1093,12 +1219,13 @@ async fn transition(
     let task: TaskStatus = sqlx::query_as(TASK_QUERY)
         .bind(id)
         .bind(&principal.app_id)
+        .bind(principal.tenant_id.as_deref())
         .fetch_one(&mut *tx)
         .await
         .map_err(internal)?;
     let response = serde_json::to_value(task).map_err(internal)?;
-    sqlx::query("INSERT INTO app_task_transitions (task_id,app_id,idempotency_key,request_hash,response) VALUES ($1,$2,$3,$4,$5)")
-        .bind(id).bind(&principal.app_id).bind(&request.idempotency_key).bind(&hash).bind(&response)
+    sqlx::query("INSERT INTO app_task_transitions (task_id,app_id,tenant_id,idempotency_key,request_hash,response) VALUES ($1,$2,$3,$4,$5,$6)")
+        .bind(id).bind(&principal.app_id).bind(principal.tenant_id.as_deref().unwrap_or("")).bind(&request.idempotency_key).bind(&hash).bind(&response)
         .execute(&mut *tx).await.map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     Ok(Json(response))
@@ -1112,9 +1239,21 @@ async fn cancel(
     let id = id
         .parse()
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "not_found"))?;
-    load_task(&state.journal.pool, &principal.app_id, id).await?;
+    load_task(
+        &state.journal.pool,
+        &principal.app_id,
+        principal.tenant_id.as_deref(),
+        id,
+    )
+    .await?;
     state.journal.request_cancel(id).await.map_err(internal)?;
-    let task = load_task(&state.journal.pool, &principal.app_id, id).await?;
+    let task = load_task(
+        &state.journal.pool,
+        &principal.app_id,
+        principal.tenant_id.as_deref(),
+        id,
+    )
+    .await?;
     if task.cancellation_requested
         && let Err(error) = state.runtime.request_crd_cancellation(id).await
     {

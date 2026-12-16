@@ -21,6 +21,10 @@ use wasmagenthq_protocol::{ModelInvokeRequest, ModelInvokeResponse, WebSearchReq
 pub trait OperationJournal: Send + Sync {
     async fn validate_attempt(&self, task_id: Uuid, fence: i64) -> anyhow::Result<()>;
 
+    async fn tenant_for_task(&self, _task_id: Uuid) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+
     async fn reserve(
         &self,
         task_id: Uuid,
@@ -110,6 +114,10 @@ pub trait OperationJournal: Send + Sync {
 impl OperationJournal for PostgresJournal {
     async fn validate_attempt(&self, task_id: Uuid, fence: i64) -> anyhow::Result<()> {
         PostgresJournal::validate_attempt(self, task_id, fence).await
+    }
+
+    async fn tenant_for_task(&self, task_id: Uuid) -> anyhow::Result<Option<String>> {
+        PostgresJournal::tenant_for_task(self, task_id).await
     }
 
     async fn reserve(
@@ -291,6 +299,13 @@ fn authorize(
                     Json(json!({"error": "capability_denied"})),
                 )
             }
+            TokenError::Replay | TokenError::ScopeMismatch => {
+                state.metrics.denial(capability, DenialReason::InvalidToken);
+                (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({"error": "invalid_token"})),
+                )
+            }
             TokenError::Invalid | TokenError::Expired => {
                 state.metrics.denial(capability, DenialReason::InvalidToken);
                 (
@@ -299,6 +314,46 @@ fn authorize(
                 )
             }
         })
+}
+
+async fn authorize_task_scope(
+    state: &GatewayState,
+    claims: &TaskClaims,
+    capability: &str,
+) -> Result<Uuid, (StatusCode, Json<Value>)> {
+    let task_id = Uuid::parse_str(&claims.task_uid).map_err(|_| {
+        state.metrics.denial(capability, DenialReason::InvalidToken);
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "invalid_token"})),
+        )
+    })?;
+    let task_tenant = state
+        .operations
+        .tenant_for_task(task_id)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "operation_journal_error"})),
+            )
+        })?;
+    if claims
+        .tenant_id
+        .as_deref()
+        .is_some_and(|tenant| task_tenant.as_deref().is_none_or(|bound| tenant != bound))
+        || claims.resource != "*" && claims.resource != capability
+        || claims.jti.is_empty()
+    {
+        state
+            .metrics
+            .denial(capability, DenialReason::CapabilityNotGranted);
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "capability_denied"})),
+        ));
+    }
+    Ok(task_id)
 }
 
 fn operation_error(
@@ -512,15 +567,7 @@ async fn model_invoke(
             Json(json!({"error":"invalid_idempotency_key"})),
         ));
     }
-    let task_id = Uuid::parse_str(&claims.task_uid).map_err(|_| {
-        state
-            .metrics
-            .denial("model.invoke", DenialReason::InvalidToken);
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "invalid_token"})),
-        )
-    })?;
+    let task_id = authorize_task_scope(&state, &claims, "model.invoke").await?;
     let request_value = serde_json::to_value(&request).map_err(|_| {
         (
             StatusCode::BAD_REQUEST,
@@ -779,15 +826,7 @@ async fn web_search(
             Sha256::digest(request.query.as_bytes())
         )
     });
-    let task_id = Uuid::parse_str(&claims.task_uid).map_err(|_| {
-        state
-            .metrics
-            .denial("web.search", DenialReason::InvalidToken);
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "invalid_token"})),
-        )
-    })?;
+    let task_id = authorize_task_scope(&state, &claims, "web.search").await?;
     if state.spend_limits.search_kill_switch {
         state.metrics.denial("web.search", DenialReason::KillSwitch);
         return Err((
