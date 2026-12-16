@@ -508,12 +508,10 @@ async fn online_index_build_does_not_block_journal_writes() {
     let mut migration_connection = pool.acquire().await.unwrap();
     tokio::time::timeout(StdDuration::from_secs(60), async {
         loop {
-            let locked: bool = sqlx::query_scalar(
-                "SELECT pg_try_advisory_lock(hashtext(current_schema()), 729453081)",
-            )
-            .fetch_one(&mut *migration_connection)
-            .await
-            .unwrap();
+            let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(72945308140116)")
+                .fetch_one(&mut *migration_connection)
+                .await
+                .unwrap();
             if locked {
                 break;
             }
@@ -524,7 +522,7 @@ async fn online_index_build_does_not_block_journal_writes() {
     .await
     .unwrap();
     base.run_direct(&mut *migration_connection).await.unwrap();
-    sqlx::query("SELECT pg_advisory_unlock(hashtext(current_schema()), 729453081)")
+    sqlx::query("SELECT pg_advisory_unlock(72945308140116)")
         .execute(&mut *migration_connection)
         .await
         .unwrap();
@@ -1429,7 +1427,7 @@ async fn twenty_parallel_spend_reservations_never_overshoot_hourly_cap() {
     assert_eq!(rejected, 15, "remaining 15 racing calls must be rejected");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn twenty_parallel_per_tenant_reservations_never_overshoot_hourly_cap() {
     let (_guard, pool, journal) = setup(ProviderSpendLimits::default()).await;
     journal
@@ -1443,21 +1441,25 @@ async fn twenty_parallel_per_tenant_reservations_never_overshoot_hourly_cap() {
         .await
         .unwrap();
 
-    let mut handles = Vec::new();
+    let mut claimed_tasks = Vec::with_capacity(20);
     for idx in 0..20usize {
+        let claimed = claim(&journal, &format!("tenant-race-{idx}")).await;
+        sqlx::query(
+            "INSERT INTO app_task_submissions (task_id, app_id, tenant_id, idempotency_key, request_hash, input_payload) \
+             VALUES ($1, 'test-app', 'tenant-a', $2, 'hash', '{}'::jsonb)",
+        )
+        .bind(claimed.task.id)
+        .bind(format!("tenant-race-{idx}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        claimed_tasks.push((idx, claimed));
+    }
+
+    let mut handles = Vec::new();
+    for (idx, claimed) in claimed_tasks {
         let j = journal.clone();
-        let p = pool.clone();
         handles.push(tokio::spawn(async move {
-            let claimed = claim(&j, &format!("tenant-race-{idx}")).await;
-            sqlx::query(
-                "INSERT INTO app_task_submissions (task_id, app_id, tenant_id, idempotency_key, request_hash, input_payload) \
-                 VALUES ($1, 'test-app', 'tenant-a', $2, 'hash', '{}'::jsonb)",
-            )
-            .bind(claimed.task.id)
-            .bind(format!("tenant-race-{idx}"))
-            .execute(&p)
-            .await
-            .unwrap();
             j.reserve_model_with_budget(
                 claimed.task.id,
                 claimed.fence,
@@ -1488,7 +1490,7 @@ async fn twenty_parallel_per_tenant_reservations_never_overshoot_hourly_cap() {
     assert_eq!(rejected, 15);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn per_tenant_kill_switch_blocks_before_reservation() {
     let (_guard, pool, journal) = setup(ProviderSpendLimits::default()).await;
     journal

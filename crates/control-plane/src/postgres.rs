@@ -192,11 +192,11 @@ impl PostgresJournal {
         // CREATE INDEX CONCURRENTLY. Poll without leaving a waiting SQL statement.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
-            let (locked,): (bool,) = sqlx::query_as(
-                "SELECT pg_try_advisory_lock(hashtext(current_schema()), 729453081)",
-            )
-            .fetch_one(&mut *connection)
-            .await?;
+            let migration_lock_key = 72945308140116_i64;
+            let (locked,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
+                .bind(migration_lock_key)
+                .fetch_one(&mut *connection)
+                .await?;
             if locked {
                 break;
             }
@@ -225,7 +225,7 @@ impl PostgresJournal {
             Ok::<(), anyhow::Error>(())
         }
         .await;
-        sqlx::query("SELECT pg_advisory_unlock(hashtext(current_schema()), 729453081)")
+        sqlx::query("SELECT pg_advisory_unlock(72945308140116)")
             .execute(&mut *connection)
             .await?;
         migration_result.context("migrate and validate provider spend index")?;
@@ -1097,12 +1097,6 @@ impl PostgresJournal {
         if let Some(lock_id) = spend_lock_id {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), $1)")
                 .bind(lock_id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        if !tenant_id.is_empty() {
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext($1))")
-                .bind(format!("tenant-spend:{tenant_id}"))
                 .execute(&mut *tx)
                 .await?;
         }
