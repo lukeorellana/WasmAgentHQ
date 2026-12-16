@@ -614,7 +614,7 @@ async fn online_index_build_does_not_block_journal_writes() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, (1..=13).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=14).collect::<Vec<_>>());
     let (valid, policy_rows): (bool, i64) = sqlx::query_as(
         "SELECT (SELECT indisvalid FROM pg_index \
          WHERE indexrelid = 'operations_capability_created_at_idx'::regclass), \
@@ -1447,11 +1447,15 @@ async fn twenty_parallel_per_tenant_reservations_never_overshoot_hourly_cap() {
         let p = pool.clone();
         handles.push(tokio::spawn(async move {
             let claimed = claim(&j, &format!("tenant-race-{idx}")).await;
-            sqlx::query("UPDATE app_task_submissions SET tenant_id='tenant-a' WHERE task_id=$1")
-                .bind(claimed.task.id)
-                .execute(&p)
-                .await
-                .unwrap();
+            sqlx::query(
+                "INSERT INTO app_task_submissions (task_id, app_id, tenant_id, idempotency_key, request_hash, input_payload) \
+                 VALUES ($1, 'test-app', 'tenant-a', $2, 'hash', '{}'::jsonb)",
+            )
+            .bind(claimed.task.id)
+            .bind(format!("tenant-race-{idx}"))
+            .execute(&p)
+            .await
+            .unwrap();
             j.reserve_model_with_budget(
                 claimed.task.id,
                 claimed.fence,
@@ -1496,11 +1500,14 @@ async fn per_tenant_kill_switch_blocks_before_reservation() {
         .await
         .unwrap();
     let claimed = claim(&journal, "tenant-kill").await;
-    sqlx::query("UPDATE app_task_submissions SET tenant_id='tenant-a' WHERE task_id=$1")
-        .bind(claimed.task.id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO app_task_submissions (task_id, app_id, tenant_id, idempotency_key, request_hash, input_payload) \
+         VALUES ($1, 'test-app', 'tenant-a', 'tenant-kill', 'hash', '{}'::jsonb)",
+    )
+    .bind(claimed.task.id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     assert!(matches!(
         journal
