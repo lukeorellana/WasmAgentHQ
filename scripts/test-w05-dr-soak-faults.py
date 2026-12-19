@@ -311,6 +311,11 @@ def test_w05_workflow_is_manual_ubuntu_isolated_and_tears_down() -> None:
     teardown_steps = [s for s in steps if s.get("if") == "always()" and "--mode teardown" in str(s.get("run", ""))]
     check(len(teardown_steps) == 1, "workflow must tear down kind cluster under if: always()")
 
+    install_steps = [s for s in steps if "cilium version --client" in str(s.get("run", ""))]
+    check(len(install_steps) == 1, "workflow must verify installed cilium CLI")
+    check('export PATH="$RUNNER_TEMP/w05-bin:$PATH"' in install_steps[0]["run"],
+          "workflow must prepend $RUNNER_TEMP/w05-bin to PATH before running cilium version in the same step")
+
     # Never target Shared AKS or Azure login in this workflow.
     lower_text = raw_text.lower()
     for forbidden in ("az aks", "azure/login", "shared-platform", "azmk8s.io"):

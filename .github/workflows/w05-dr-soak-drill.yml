@@ -48,6 +48,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/cilium.tar.gz" -C "$RUNNER_TEMP/w05-bin" cilium
           chmod +x "$RUNNER_TEMP/w05-bin/cilium"
           echo "$RUNNER_TEMP/w05-bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/w05-bin:$PATH"
           kind version
           cilium version --client
           kubectl version --client
