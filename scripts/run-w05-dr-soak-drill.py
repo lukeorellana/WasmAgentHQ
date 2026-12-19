@@ -36,6 +36,8 @@ BEAD = "wasm-i4c.10.4"
 BRANCH = "feat/w05-kind-cilium-soak"
 DEFAULT_NAMESPACE = "wasmagenthq-system"
 DEFAULT_BUDGET = "small-4g"
+MAX_LIVE_SOAK_ERROR_RATE = 0.01
+MAX_LIVE_BACKGROUND_ERROR_RATE = 0.01
 UNSAFE_TARGET = re.compile(
     r"(?:aks|azure|shared-platform|azmk8s\.io|login\.microsoftonline\.com)",
     re.IGNORECASE,
@@ -95,10 +97,26 @@ def validate_receipt(receipt: dict) -> list[str]:
                     problems.append(f"live kind claim has no real {key} digest")
         if not isinstance(soak, dict) or soak.get("live") is not True:
             problems.append("live kind claim has no live soak evidence")
-        elif type(soak.get("duration_hours")) not in (int, float) or soak["duration_hours"] < 4:
-            problems.append("live soak evidence must cover at least four hours")
-        elif soak.get("oom_kill_events", 1) != 0:
-            problems.append("live soak recorded OOMKill events")
+        else:
+            if type(soak.get("duration_hours")) not in (int, float) or soak["duration_hours"] < 4:
+                problems.append("live soak evidence must cover at least four hours")
+            if soak.get("oom_kill_events", 1) != 0:
+                problems.append("live soak recorded OOMKill events")
+            if type(soak.get("foreground_ok")) is not int or soak["foreground_ok"] < 1:
+                problems.append("live soak recorded zero successful foreground calls")
+            err_rate = soak.get("error_rate")
+            if not isinstance(err_rate, (int, float)) or isinstance(err_rate, bool) or err_rate > MAX_LIVE_SOAK_ERROR_RATE:
+                problems.append(
+                    f"live soak foreground error_rate exceeds {MAX_LIVE_SOAK_ERROR_RATE}"
+                )
+            bg_total = soak.get("background_tasks", 0)
+            bg_errors = soak.get("background_errors", 0)
+            if type(bg_total) is not int or bg_total < 1 or type(bg_errors) is not int:
+                problems.append("live soak recorded zero background tasks")
+            elif (bg_errors / bg_total) > MAX_LIVE_BACKGROUND_ERROR_RATE:
+                problems.append(
+                    f"live soak background error rate exceeds {MAX_LIVE_BACKGROUND_ERROR_RATE}"
+                )
         recovery = receipt.get("recovery")
         if not isinstance(recovery, dict) or recovery.get("zero_duplicate_committed_transitions") is not True:
             problems.append("live kind claim did not verify zero duplicate committed transitions")
@@ -997,8 +1015,15 @@ def run_live_soak_loop(
     cap_token: str,
     soak_hours: float,
     small_node_mod,
+    *,
+    admin_token: str = "",
+    wasm_sha256: str = "",
 ) -> dict:
-    """Run combined foreground worker invocations + background durable tasks for soak_hours."""
+    """Run combined foreground worker invocations + background durable tasks for soak_hours.
+
+    Manages its own kubectl port-forward tunnels and automatically restarts dropped tunnels
+    and reconciles worker agent registration if a pod restarts mid-soak.
+    """
     if soak_hours <= 0:
         raise DrillError("--kind-soak-hours must be positive")
     duration_seconds = soak_hours * 3600.0
@@ -1014,9 +1039,58 @@ def run_live_soak_loop(
     fg_latencies_ms: list[float] = []
     fg_errors = 0
     fg_ok = 0
+    fg_status_counts: dict[str, int] = {}
     bg_completed = 0
     bg_errors = 0
+    bg_status_counts: dict[str, int] = {}
+    worker_pf_restarts = 0
+    controller_pf_restarts = 0
+    worker_reregistrations = 0
     auth = {"Authorization": f"Bearer {app_api_token}"}
+
+    pf_lock = threading.Lock()
+    worker_pf: list[subprocess.Popen] = []
+    controller_pf: list[subprocess.Popen] = []
+
+    def _restart_worker_pf(force: bool = False) -> None:
+        nonlocal worker_pf_restarts, worker_reregistrations
+        with pf_lock:
+            alive = bool(worker_pf) and worker_pf[0].poll() is None
+            if alive and not force:
+                return
+            stop_processes(worker_pf)
+            worker_pf.append(start_port_forward(kubeconfig, namespace, "svc/wasm-worker", 18080, 8080))
+            if force or worker_pf_restarts > 0:
+                worker_pf_restarts += 1
+            try:
+                wait_for_http_ok(f"{worker_url}/healthz", timeout_s=30.0)
+                st_hz, hz = http_json("GET", f"{worker_url}/healthz", timeout=5.0)
+                if st_hz == 200 and hz.get("registeredAgents", 0) < 1 and admin_token and wasm_sha256:
+                    small_node_mod.register_agent(
+                        worker_url, admin_token, "coordinator", "normal_agent.wasm", wasm_sha256
+                    )
+                    worker_reregistrations += 1
+            except Exception:
+                pass
+
+    def _restart_controller_pf(force: bool = False) -> None:
+        nonlocal controller_pf_restarts
+        with pf_lock:
+            alive = bool(controller_pf) and controller_pf[0].poll() is None
+            if alive and not force:
+                return
+            stop_processes(controller_pf)
+            controller_pf.append(
+                start_port_forward(kubeconfig, namespace, "svc/wasmagenthq-wasmagenthq-controller", 18090, 8090)
+            )
+            if force or controller_pf_restarts > 0:
+                controller_pf_restarts += 1
+            # Wait briefly for the port-forward to bind before callers retry.
+            time.sleep(1.5)
+
+    # Start fresh managed tunnels for the soak window.
+    _restart_worker_pf(force=False)
+    _restart_controller_pf(force=False)
 
     fg_payload = json.dumps({
         "taskId": "w05-soak-fg",
@@ -1048,7 +1122,7 @@ def run_live_soak_loop(
         except Exception:
             return 0, (time.perf_counter() - t0) * 1000.0
 
-    def background_task_tick(seq: int) -> bool:
+    def background_task_tick(seq: int) -> tuple[bool, str]:
         try:
             st, created = http_json(
                 "POST",
@@ -1057,11 +1131,11 @@ def run_live_soak_loop(
                 headers={**auth, "Idempotency-Key": f"w05-soak-bg-{seq}-{secrets.token_hex(4)}"},
             )
             if st not in (200, 201) or "taskId" not in created:
-                return False
+                return False, f"create_{st}"
             task_id = created["taskId"]
             polled = wait_for_task_running(app_api_url, auth, task_id, timeout_s=15.0)
             if polled.get("phase") == "Completed":
-                return True
+                return True, "200"
             st_comp, _ = http_json(
                 "POST",
                 f"{app_api_url}/v1/tasks/{task_id}/transition",
@@ -1074,9 +1148,9 @@ def run_live_soak_loop(
                 },
                 headers=auth,
             )
-            return st_comp == 200
+            return st_comp == 200, f"complete_{st_comp}"
         except Exception:
-            return False
+            return False, "conn_err"
 
     stop_bg = threading.Event()
     bg_lock = threading.Lock()
@@ -1084,37 +1158,66 @@ def run_live_soak_loop(
     def bg_loop() -> None:
         nonlocal bg_completed, bg_errors
         seq = 0
+        consecutive_bg_failures = 0
         while not stop_bg.is_set() and time.monotonic() < deadline:
             seq += 1
-            ok = background_task_tick(seq)
+            ok, reason = background_task_tick(seq)
             with bg_lock:
+                bg_status_counts[reason] = bg_status_counts.get(reason, 0) + 1
                 if ok:
                     bg_completed += 1
+                    consecutive_bg_failures = 0
                 else:
                     bg_errors += 1
+                    consecutive_bg_failures += 1
+            if consecutive_bg_failures >= 2 or (controller_pf and controller_pf[0].poll() is not None):
+                _restart_controller_pf(force=True)
+                consecutive_bg_failures = 0
             stop_bg.wait(2.0)
 
     bg_thread = threading.Thread(target=bg_loop, daemon=True)
     bg_thread.start()
 
+    consecutive_fg_bad_batches = 0
     try:
         with ThreadPoolExecutor(max_workers=8) as pool:
             while time.monotonic() < deadline:
                 futures = [pool.submit(foreground_call) for _ in range(8)]
+                batch_ok = 0
+                batch_needs_reregister = False
                 for future in as_completed(futures):
                     code, elapsed_ms = future.result()
+                    key = str(code)
+                    fg_status_counts[key] = fg_status_counts.get(key, 0) + 1
                     if code == 200:
                         fg_ok += 1
+                        batch_ok += 1
                         # Keep bounded reservoir of latency samples for memory safety on 4h runs.
                         if len(fg_latencies_ms) < 200_000:
                             fg_latencies_ms.append(elapsed_ms)
                     else:
                         fg_errors += 1
+                        if code == 404:
+                            batch_needs_reregister = True
+                if batch_ok == 0:
+                    consecutive_fg_bad_batches += 1
+                else:
+                    consecutive_fg_bad_batches = 0
+                if (
+                    consecutive_fg_bad_batches >= 2
+                    or batch_needs_reregister
+                    or (worker_pf and worker_pf[0].poll() is not None)
+                ):
+                    _restart_worker_pf(force=True)
+                    consecutive_fg_bad_batches = 0
                 time.sleep(0.25)
     finally:
         stop_bg.set()
         bg_thread.join(timeout=30)
         sampler.stop()
+        with pf_lock:
+            stop_processes(worker_pf)
+            stop_processes(controller_pf)
 
     sampler.sample_once("post_soak")
     elapsed_hours = round((time.perf_counter() - started) / 3600.0, 4)
@@ -1140,9 +1243,16 @@ def run_live_soak_loop(
         "foreground_samples": total_fg,
         "foreground_ok": fg_ok,
         "foreground_errors": fg_errors,
+        "foreground_status_counts": fg_status_counts,
         "background_tasks": bg_completed + bg_errors,
         "background_completed": bg_completed,
         "background_errors": bg_errors,
+        "background_status_counts": bg_status_counts,
+        "port_forward_restarts": {
+            "worker": worker_pf_restarts,
+            "controller": controller_pf_restarts,
+            "worker_reregistrations": worker_reregistrations,
+        },
         "latency_ms": {"p50": p50, "p95": p95, "p99": p99},
         "error_rate": error_rate,
         "peak_worker_rss_mib": peak_worker_rss_mib,
@@ -1405,13 +1515,8 @@ def run_kind_mode(args: argparse.Namespace) -> dict:
             small_node_mod=small_node,
         )
 
-        # Re-establish port-forwards to the healthy replacement pods for the soak loop.
+        # 3. Run combined foreground + background soak loop (manages its own self-healing port-forwards).
         stop_processes(port_forwards)
-        port_forwards.append(start_port_forward(kubeconfig, namespace, "svc/wasm-worker", 18080, 8080))
-        port_forwards.append(start_port_forward(kubeconfig, namespace, "svc/wasmagenthq-wasmagenthq-controller", 18090, 8090))
-        wait_for_http_ok(f"{worker_url}/healthz", timeout_s=45.0)
-
-        # 3. Run combined foreground + background soak loop.
         node_container = node_budget_info.get("node_container", f"{cluster_name}-control-plane")
         soak_result = run_live_soak_loop(
             kubeconfig=kubeconfig,
@@ -1423,6 +1528,8 @@ def run_kind_mode(args: argparse.Namespace) -> dict:
             cap_token="w05-soak-cap-token",
             soak_hours=soak_hours,
             small_node_mod=small_node,
+            admin_token=admin_token,
+            wasm_sha256=wasm_sha256,
         )
 
         # 4. Execute real Helm upgrade and Helm rollback.

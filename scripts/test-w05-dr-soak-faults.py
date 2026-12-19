@@ -166,7 +166,24 @@ def test_live_receipt_assembly_and_digest_validation() -> None:
     check(any("OOMKill" in p for p in DRILL.validate_receipt(oom_soak)),
           "live soak with OOMKill was accepted")
 
-    # Fault 3: Unverified Helm rollback must fail closed.
+    # Fault 3: High foreground or background error rate must fail closed.
+    high_fg_err = json.loads(json.dumps(baseline))
+    high_fg_err["soak"]["error_rate"] = 0.05
+    check(any("foreground error_rate" in p for p in DRILL.validate_receipt(high_fg_err)),
+          "live soak with 5% foreground error_rate was accepted")
+
+    high_bg_err = json.loads(json.dumps(baseline))
+    high_bg_err["soak"]["background_errors"] = 25
+    high_bg_err["soak"]["background_completed"] = 475
+    check(any("background error rate" in p for p in DRILL.validate_receipt(high_bg_err)),
+          "live soak with 5% background error rate was accepted")
+
+    zero_fg = json.loads(json.dumps(baseline))
+    zero_fg["soak"]["foreground_ok"] = 0
+    check(any("zero successful foreground" in p for p in DRILL.validate_receipt(zero_fg)),
+          "live soak with zero successful foreground calls was accepted")
+
+    # Fault 4: Unverified Helm rollback must fail closed.
     bad_helm = json.loads(json.dumps(baseline))
     bad_helm["helm"]["rollback_verified"] = False
     check(any("Helm rollback" in p for p in DRILL.validate_receipt(bad_helm)),
