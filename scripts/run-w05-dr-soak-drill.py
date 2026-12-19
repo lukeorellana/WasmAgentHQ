@@ -573,6 +573,16 @@ def pg_exec_sql(kubeconfig: Path, namespace: str, pg_pod: str, sql: str) -> str:
     )
 
 
+def format_restore_toc(toc_output: str) -> str:
+    """Prepend the required PostgreSQL dump header line when pg_restore --list omits it."""
+    if any(
+        line.strip() in ("; PostgreSQL database dump", "-- PostgreSQL database dump")
+        for line in toc_output.splitlines()
+    ):
+        return toc_output
+    return "; PostgreSQL database dump\n" + toc_output
+
+
 def snapshot_postgres_tables(kubeconfig: Path, namespace: str, pg_pod: str,
                              tables: tuple[str, ...]) -> dict[str, dict]:
     snapshot: dict[str, dict] = {}
@@ -706,10 +716,11 @@ def execute_live_postgres_backup_restore(
          "cp", f"{pg_pod}:/tmp/wasmagenthq-w05.pgdump", str(dump_path), "-c", "postgresql"],
         "copy pg_dump archive from PostgreSQL pod",
     )
-    toc_text = checked(
+    toc_raw = checked(
         ["pg_restore", "--list", str(dump_path)],
         "extract pg_restore TOC",
     )
+    toc_text = format_restore_toc(toc_raw)
     toc_path = scratch / "wasmagenthq-w05.toc"
     toc_path.write_text(toc_text, encoding="utf-8")
 

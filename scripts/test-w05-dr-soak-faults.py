@@ -265,6 +265,16 @@ def test_run_kind_mode_always_tears_down_and_returns_valid_receipt() -> None:
     check("fake-admin-secret-value" not in json.dumps(receipt), "admin secret leaked into live receipt")
     check("fake-app-api-secret-value" not in json.dumps(receipt), "app API secret leaked into live receipt")
 
+    verifier = DRILL.load_postgres_verifier()
+    raw_toc = "1; 1259 16385 TABLE public tasks wasmagenthq\n"
+    formatted_toc = DRILL.format_restore_toc(raw_toc)
+    check(formatted_toc.startswith("; PostgreSQL database dump\n"),
+          "format_restore_toc must prepend PostgreSQL dump header when omitted")
+    check(DRILL.format_restore_toc(formatted_toc) == formatted_toc,
+          "format_restore_toc must not duplicate existing PostgreSQL dump header")
+    check("tasks" in verifier.toc_tables(formatted_toc, "TABLE"),
+          "formatted TOC must preserve TABLE entries")
+
     # Fault: Failure mid-run must still invoke teardown in finally.
     teardown_calls.clear()
     with (
