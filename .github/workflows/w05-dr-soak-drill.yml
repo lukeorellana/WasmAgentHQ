@@ -1,0 +1,78 @@
+name: W-05 Live DR and Soak Drill
+
+on:
+  workflow_dispatch:
+    inputs:
+      soak_hours:
+        description: Live combined foreground + background soak duration in hours (default 4.0)
+        type: string
+        default: "4.0"
+
+permissions:
+  contents: read
+
+jobs:
+  w05-dr-soak-drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master snapshot
+        with:
+          toolchain: 1.89.0
+          targets: wasm32-wasip1, wasm32-wasip2
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v4.3.0
+      - name: Install Python and PostgreSQL client dependencies
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --requirement infra/requirements.txt
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Install pinned kind and Cilium CLIs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/w05-bin"
+          curl --fail --silent --show-error --location \
+            https://github.com/kubernetes-sigs/kind/releases/download/v0.24.0/kind-linux-amd64 \
+            --output "$RUNNER_TEMP/w05-bin/kind"
+          echo "b89aada5a39d620da3fcd16435b7f28d858927dd53f92cbac77686b0588b600d  $RUNNER_TEMP/w05-bin/kind" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/w05-bin/kind"
+          curl --fail --silent --show-error --location \
+            https://github.com/cilium/cilium-cli/releases/download/v0.16.20/cilium-linux-amd64.tar.gz \
+            --output "$RUNNER_TEMP/cilium.tar.gz"
+          echo "8d0e75bf3a867880cb82bbec57027864879775997e3824737e36cf16467d9d04  $RUNNER_TEMP/cilium.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/cilium.tar.gz" -C "$RUNNER_TEMP/w05-bin" cilium
+          chmod +x "$RUNNER_TEMP/w05-bin/cilium"
+          echo "$RUNNER_TEMP/w05-bin" >> "$GITHUB_PATH"
+          kind version
+          cilium version --client
+          kubectl version --client
+          helm version
+          pg_dump --version
+          pg_restore --version
+      - name: Run W-05 live kind + Cilium DR and soak drill
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/w05-dr-soak-artifacts
+          python3 -B scripts/run-w05-dr-soak-drill.py \
+            --mode kind \
+            --cluster-name wasmagenthq-w05-kind \
+            --kind-soak-hours "${{ inputs.soak_hours }}" \
+            --output /tmp/w05-dr-soak-artifacts/w05-dr-soak-receipt.json
+          cat /tmp/w05-dr-soak-artifacts/w05-dr-soak-receipt.json
+      - name: Upload verified W-05 receipt artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: w05-dr-soak-receipt
+          path: /tmp/w05-dr-soak-artifacts/w05-dr-soak-receipt.json
+          if-no-files-found: warn
+      - name: Tear down isolated kind cluster
+        if: always()
+        run: |
+          python3 -B scripts/run-w05-dr-soak-drill.py --mode teardown --cluster-name wasmagenthq-w05-kind || true
+          kind delete cluster --name wasmagenthq-w05-kind || true
