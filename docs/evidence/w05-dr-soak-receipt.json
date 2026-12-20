@@ -1,99 +1,126 @@
 {
   "bead": "wasm-i4c.10.4",
-  "branch": "wave3/w05-dr-backup-soak-evidence",
+  "branch": "feat/w05-kind-cilium-soak",
+  "cluster_name": "wasmagenthq-w05-kind",
   "credentials": {
     "known_dummy_values_redacted": true,
     "receipt_contains_sensitive_values": false
   },
-  "deterministic": true,
-  "execution_mode": "offline_host_verification",
-  "helm": {
-    "baseline_render_sha256": "cb54cb921a325c7de10ec56a2cc8e36b82675d8f26bdf0275c3e548ddb2711c1",
-    "baseline_template_passed": true,
-    "candidate_render_sha256": "68e6a5ca06b3647a38bfd48f5feb47a17e1e3003ad25b6ba6102f989225d9fa8",
-    "candidate_revision_rendered": true,
-    "credential_probe_passed": true,
-    "credential_values_appear_only_in_render_output": true,
-    "credentials_in_receipt": 0,
-    "lint_passed": true,
-    "rollback_render_sha256": "cb54cb921a325c7de10ec56a2cc8e36b82675d8f26bdf0275c3e548ddb2711c1",
-    "rollback_values_parity_passed": true
+  "deterministic": false,
+  "evidence_digests": {
+    "helm_history": "sha256:90981aa080864bff875822dc59fcd807f1025fa679b22c15e5c20c78a84f7bb2",
+    "kind_cluster": "sha256:61439838a9eabce6fa15cd12ac920d1cfa97526510da52910d58b2975e09511b",
+    "pg_dump": "sha256:bb8eca065257e93b9833aed83a4c467ec9111965dde480ac5a7431039def0d2b",
+    "pg_restore": "sha256:40cd3dac255f5d6bc07a9db1de7fa6f9bd15e6582f9ab9de553000daa03bdb24"
   },
-  "host": {
-    "docker_daemon_available": false,
-    "helm_installed": true,
-    "kind_installed": false,
-    "kubectl_installed": true,
-    "pg_restore_installed": true
+  "execution_mode": "live_kind_cilium",
+  "helm": {
+    "baseline_revision": 1,
+    "candidate_revision": 2,
+    "credentials_in_receipt": 0,
+    "final_revision": 3,
+    "helm_history_sha256": "90981aa080864bff875822dc59fcd807f1025fa679b22c15e5c20c78a84f7bb2",
+    "rollback_values_parity_passed": true,
+    "rollback_verified": true,
+    "routing_healthy_after_rollback": true
   },
   "kind": {
-    "available": false,
-    "cluster_detected": false,
-    "live_measurements": false,
-    "reason": "Docker daemon unavailable and kind is not installed on this host"
+    "available": true,
+    "cilium_digest": "sha256:5512f9c6811bb585d6c987ebce6923551cb97f6ab89909926082274608114d09",
+    "cluster_detected": true,
+    "cluster_digest": "sha256:61439838a9eabce6fa15cd12ac920d1cfa97526510da52910d58b2975e09511b",
+    "docker_digest": "sha256:6d2fd9ee9c4f67b00d6aa5fe7a836c549866ce719f56c12cb924fcf54fd4458e",
+    "live_measurements": true,
+    "node_digest": "sha256:ee3ec17f17ddd00a32a40415e4cf891f74f97ef83ca243ee0d9cec5a7e5354de"
   },
-  "live_kind_cluster_executed": false,
-  "live_kind_gates": [
-    "Docker daemon running",
-    "kind installed",
-    "Cilium provisioned",
-    "pg_dump and pg_restore against in-cluster PostgreSQL",
-    "controller and worker kill/restart lease recovery",
-    "multi-hour foreground+background soak with live RSS/latency/error metrics",
-    "real helm upgrade and helm rollback"
-  ],
-  "locally_executed": [
-    "helm lint",
-    "helm template baseline/candidate/rollback",
-    "verify-postgres-restore.py complete fixture",
-    "SQL migration restore sequence checks",
-    "deterministic lease-reclaim and stale-fence check",
-    "deterministic registration reconciliation",
-    "deterministic expired-approval post-restore check",
-    "deterministic foreground/background soak simulation",
-    "Cargo journal-state stale lease and idempotency tests"
-  ],
+  "live_kind_cluster_executed": true,
+  "node_budget": {
+    "docker_memory_limit_bytes": 8589934592,
+    "node_container": "wasmagenthq-w05-kind-control-plane",
+    "node_limit_enforced": true,
+    "requested_node_memory_bytes": 8589934592
+  },
   "postgres_restore": {
-    "archive_fixture": "infra/tests/fixtures/complete.pgdump",
+    "completed_task_intact": true,
     "executed": true,
-    "migration_count": 14,
-    "pg_restore_fixture_check_passed": true,
-    "sql_migration_sequence_passed": true,
-    "verifier": "scripts/verify-postgres-restore.py",
-    "waiting_approval_migration_present": true
+    "rejected_approval_intact": true,
+    "schema_parity_passed": true,
+    "tables_verified": 19,
+    "verifier": "scripts/verify-postgres-restore.py"
+  },
+  "preflight": {
+    "cluster_name": "wasmagenthq-w05-kind",
+    "docker": true,
+    "helm": "/opt/hostedtoolcache/helm/4.3.0/x64/linux-amd64/helm",
+    "kind": "/home/runner/work/_temp/w05-bin/kind",
+    "kubectl": "/usr/bin/kubectl",
+    "pg_dump": "/usr/bin/pg_dump",
+    "pg_restore": "/usr/bin/pg_restore"
   },
   "recovery": {
+    "checkpoint_preserved": true,
     "committed_transition_count": 1,
+    "completed_task_intact_after_restore": true,
+    "controller_pod_killed": "wasmagenthq-wasmagenthq-controller-5b585b7b67-5b9ng",
     "expired_approval_rejected_after_restore": true,
     "new_fence": 2,
     "registration_reconciliation_passed": true,
+    "rejected_approval_intact_after_restore": true,
+    "rollout_ms": 1643.26,
     "stale_fence_commit_rejected": true,
     "stale_lease_reclaim_passed": true,
+    "worker_pod_killed": "wasm-worker-5bc5784bb8-z9zk7",
     "zero_duplicate_committed_transitions": true
-  },
-  "rust": {
-    "command": "cargo test --quiet --test journal_state",
-    "executed": true,
-    "passed": true,
-    "summary_seen": true,
-    "target": "crates/control-plane/tests/journal_state.rs",
-    "test_count": 13
   },
   "schema": "w05-dr-soak-recovery/v1",
   "soak": {
-    "background_tasks": 3000,
-    "duration_hours": 0,
-    "error_rate_synthetic": 0.0,
-    "execution": "deterministic_in_process",
-    "foreground_samples": 1000,
-    "latency_ms_synthetic": {
-      "p50": 23.0,
-      "p95": 25.0,
-      "p99": 25.0
+    "background_completed": 1140,
+    "background_errors": 0,
+    "background_idempotent_retries": 0,
+    "background_status_counts": {
+      "complete_200": 1140
     },
-    "live": false,
-    "live_measurements": false,
-    "rss_mib_synthetic": 158
+    "background_tasks": 1140,
+    "duration_hours": 4.0018,
+    "error_rate": 0.0,
+    "execution": "live_kind_cilium_soak",
+    "foreground_errors": 0,
+    "foreground_ok": 313136,
+    "foreground_samples": 313136,
+    "foreground_status_counts": {
+      "200": 313136
+    },
+    "latency_ms": {
+      "p50": 45.515,
+      "p95": 510.228,
+      "p99": 868.3
+    },
+    "live": true,
+    "live_measurements": true,
+    "oom_kill_events": 0,
+    "peak_worker_rss_mib": 25.75,
+    "port_forward_restarts": {
+      "controller": 0,
+      "worker": 0,
+      "worker_reregistrations": 0
+    },
+    "requested_duration_hours": 4.0,
+    "steady_worker_rss_mib": 25.7,
+    "telemetry_summary": {
+      "cluster_and_cilium_overhead_bytes": 7948791808,
+      "idle_app_stack_cgroup_bytes": 134189056,
+      "idle_node_cgroup_bytes": 4633620480,
+      "idle_worker_rss_bytes": 24555520,
+      "peak_app_stack_cgroup_bytes": 245665792,
+      "peak_node_cgroup_bytes": 8212774912,
+      "peak_worker_rss_bytes": 26996736,
+      "sample_count": 874,
+      "steady_app_stack_cgroup_bytes": 232431616,
+      "steady_node_cgroup_bytes": 8181223424,
+      "steady_worker_rss_bytes": 26943488,
+      "worker_rss_growth_bytes": 2387968
+    }
   },
-  "status": "pass_offline"
+  "status": "pass_live_kind_cilium",
+  "timestamp_utc": "2026-12-20T20:38:09.195448+00:00"
 }
