@@ -35,7 +35,8 @@ CHART = ROOT / "charts/wasmagenthq"
 BEAD = "wasm-i4c.10.4"
 BRANCH = "feat/w05-kind-cilium-soak"
 DEFAULT_NAMESPACE = "wasmagenthq-system"
-DEFAULT_BUDGET = "small-4g"
+DEFAULT_BUDGET = "medium-8g"
+BACKGROUND_TASK_INTERVAL_SECONDS = 10.0
 MAX_LIVE_SOAK_ERROR_RATE = 0.01
 MAX_LIVE_BACKGROUND_ERROR_RATE = 0.01
 UNSAFE_TARGET = re.compile(
@@ -1085,8 +1086,16 @@ def run_live_soak_loop(
             )
             if force or controller_pf_restarts > 0:
                 controller_pf_restarts += 1
-            # Wait briefly for the port-forward to bind before callers retry.
-            time.sleep(1.5)
+            # Wait for the App API port-forward to accept authenticated requests before callers resume.
+            ready_deadline = time.monotonic() + 30.0
+            while time.monotonic() < ready_deadline:
+                try:
+                    st_agents, _ = http_json("GET", f"{app_api_url}/v1/agents", headers=auth, timeout=5.0)
+                    if st_agents == 200:
+                        return
+                except Exception:
+                    pass
+                time.sleep(0.5)
 
     # Start fresh managed tunnels for the soak window.
     _restart_worker_pf(force=False)
@@ -1173,7 +1182,7 @@ def run_live_soak_loop(
             if consecutive_bg_failures >= 2 or (controller_pf and controller_pf[0].poll() is not None):
                 _restart_controller_pf(force=True)
                 consecutive_bg_failures = 0
-            stop_bg.wait(2.0)
+            stop_bg.wait(BACKGROUND_TASK_INTERVAL_SECONDS)
 
     bg_thread = threading.Thread(target=bg_loop, daemon=True)
     bg_thread.start()
