@@ -295,6 +295,43 @@ def test_run_kind_mode_always_tears_down_and_returns_valid_receipt() -> None:
     check(DRILL.DEFAULT_BUDGET == "medium-8g", "W-05 kind soak default budget must be medium-8g to avoid starving kind kube-apiserver/etcd")
     check(DRILL.BACKGROUND_TASK_INTERVAL_SECONDS >= 10.0, "background task pacing must be >= 10s to avoid flooding kind etcd")
 
+    # Verify idempotent retry preserves the exact Idempotency-Key across transient 500/409 and stops on 400.
+    seen_keys: list[str] = []
+    responses = iter([
+        (500, {"error": "internal"}),
+        (409, {"error": "agent_not_ready"}),
+        (200, {"taskId": "task-retried-1"}),
+    ])
+
+    def fake_http_json(_method, _url, body=None, headers=None, timeout=15.0):
+        seen_keys.append((headers or {}).get("Idempotency-Key", ""))
+        return next(responses)
+
+    with mock.patch.object(DRILL, "http_json", side_effect=fake_http_json):
+        st, created, retries = DRILL.submit_task_with_idempotent_retry(
+            "http://127.0.0.1:18090",
+            {"Authorization": "Bearer test"},
+            {"agent": "coordinator", "input": {"objective": "retry-test"}},
+            "w05-idem-key-1",
+            retry_delays=(0.0, 0.0),
+            sleep_fn=lambda _s: None,
+        )
+    check(st == 200 and created.get("taskId") == "task-retried-1", "idempotent retry did not recover from transient 500/409")
+    check(retries == 2, f"expected 2 retries, got {retries}")
+    check(seen_keys == ["w05-idem-key-1", "w05-idem-key-1", "w05-idem-key-1"], "Idempotency-Key changed across retries")
+
+    # Non-transient 400 must not retry.
+    with mock.patch.object(DRILL, "http_json", return_value=(400, {"error": "invalid_body"})):
+        st_bad, _, retries_bad = DRILL.submit_task_with_idempotent_retry(
+            "http://127.0.0.1:18090",
+            {"Authorization": "Bearer test"},
+            {"agent": "coordinator"},
+            "w05-idem-key-2",
+            retry_delays=(0.0, 0.0),
+            sleep_fn=lambda _s: None,
+        )
+    check(st_bad == 400 and retries_bad == 0, "non-transient 400 must not retry")
+
     # Fault: Failure mid-run must still invoke teardown in finally.
     teardown_calls.clear()
     with (
