@@ -37,6 +37,8 @@ BRANCH = "feat/w05-kind-cilium-soak"
 DEFAULT_NAMESPACE = "wasmagenthq-system"
 DEFAULT_BUDGET = "medium-8g"
 BACKGROUND_TASK_INTERVAL_SECONDS = 10.0
+BACKGROUND_CREATE_RETRY_DELAYS_SECONDS = (1.0, 2.0)
+TRANSIENT_CREATE_STATUSES = (409, 500, 502, 503, 504)
 MAX_LIVE_SOAK_ERROR_RATE = 0.01
 MAX_LIVE_BACKGROUND_ERROR_RATE = 0.01
 UNSAFE_TARGET = re.compile(
@@ -1006,6 +1008,29 @@ def execute_live_controller_and_worker_kill_recovery(
     }
 
 
+def submit_task_with_idempotent_retry(
+    app_api_url: str,
+    auth_headers: dict,
+    body: dict,
+    idempotency_key: str,
+    *,
+    retry_delays: tuple[float, ...] = BACKGROUND_CREATE_RETRY_DELAYS_SECONDS,
+    sleep_fn=time.sleep,
+) -> tuple[int, dict, int]:
+    """Submit POST /v1/tasks and retry transient 409/5xx responses with the same Idempotency-Key."""
+    retries = 0
+    headers = {**auth_headers, "Idempotency-Key": idempotency_key}
+    for attempt in range(len(retry_delays) + 1):
+        st, created = http_json("POST", f"{app_api_url}/v1/tasks", body=body, headers=headers)
+        if st in (200, 201) and "taskId" in created:
+            return st, created, retries
+        if st not in TRANSIENT_CREATE_STATUSES or attempt >= len(retry_delays):
+            return st, created, retries
+        retries += 1
+        sleep_fn(retry_delays[attempt])
+    return 0, {}, retries
+
+
 def run_live_soak_loop(
     kubeconfig: Path,
     namespace: str,
@@ -1043,6 +1068,7 @@ def run_live_soak_loop(
     fg_status_counts: dict[str, int] = {}
     bg_completed = 0
     bg_errors = 0
+    bg_retries = 0
     bg_status_counts: dict[str, int] = {}
     worker_pf_restarts = 0
     controller_pf_restarts = 0
@@ -1131,20 +1157,21 @@ def run_live_soak_loop(
         except Exception:
             return 0, (time.perf_counter() - t0) * 1000.0
 
-    def background_task_tick(seq: int) -> tuple[bool, str]:
+    def background_task_tick(seq: int) -> tuple[bool, str, int]:
         try:
-            st, created = http_json(
-                "POST",
-                f"{app_api_url}/v1/tasks",
-                body={"agent": "coordinator", "input": {"objective": f"w05-bg-{seq}"}},
-                headers={**auth, "Idempotency-Key": f"w05-soak-bg-{seq}-{secrets.token_hex(4)}"},
+            idem_key = f"w05-soak-bg-{seq}-{secrets.token_hex(4)}"
+            st, created, retries = submit_task_with_idempotent_retry(
+                app_api_url,
+                auth,
+                {"agent": "coordinator", "input": {"objective": f"w05-bg-{seq}"}},
+                idem_key,
             )
             if st not in (200, 201) or "taskId" not in created:
-                return False, f"create_{st}"
+                return False, f"create_{st}", retries
             task_id = created["taskId"]
             polled = wait_for_task_running(app_api_url, auth, task_id, timeout_s=15.0)
             if polled.get("phase") == "Completed":
-                return True, "200"
+                return True, "200", retries
             st_comp, _ = http_json(
                 "POST",
                 f"{app_api_url}/v1/tasks/{task_id}/transition",
@@ -1157,21 +1184,22 @@ def run_live_soak_loop(
                 },
                 headers=auth,
             )
-            return st_comp == 200, f"complete_{st_comp}"
+            return st_comp == 200, f"complete_{st_comp}", retries
         except Exception:
-            return False, "conn_err"
+            return False, "conn_err", 0
 
     stop_bg = threading.Event()
     bg_lock = threading.Lock()
 
     def bg_loop() -> None:
-        nonlocal bg_completed, bg_errors
+        nonlocal bg_completed, bg_errors, bg_retries
         seq = 0
         consecutive_bg_failures = 0
         while not stop_bg.is_set() and time.monotonic() < deadline:
             seq += 1
-            ok, reason = background_task_tick(seq)
+            ok, reason, retries = background_task_tick(seq)
             with bg_lock:
+                bg_retries += retries
                 bg_status_counts[reason] = bg_status_counts.get(reason, 0) + 1
                 if ok:
                     bg_completed += 1
@@ -1256,6 +1284,7 @@ def run_live_soak_loop(
         "background_tasks": bg_completed + bg_errors,
         "background_completed": bg_completed,
         "background_errors": bg_errors,
+        "background_idempotent_retries": bg_retries,
         "background_status_counts": bg_status_counts,
         "port_forward_restarts": {
             "worker": worker_pf_restarts,
