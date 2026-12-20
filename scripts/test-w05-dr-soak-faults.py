@@ -292,6 +292,9 @@ def test_run_kind_mode_always_tears_down_and_returns_valid_receipt() -> None:
     check("tasks" in verifier.toc_tables(formatted_toc, "TABLE"),
           "formatted TOC must preserve TABLE entries")
 
+    check(DRILL.DEFAULT_BUDGET == "medium-8g", "W-05 kind soak default budget must be medium-8g to avoid starving kind kube-apiserver/etcd")
+    check(DRILL.BACKGROUND_TASK_INTERVAL_SECONDS >= 10.0, "background task pacing must be >= 10s to avoid flooding kind etcd")
+
     # Fault: Failure mid-run must still invoke teardown in finally.
     teardown_calls.clear()
     with (
